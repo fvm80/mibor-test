@@ -548,10 +548,24 @@ export async function renderOrderCard(container, params, renderId) {
     const planHeader = document.createElement('div');
     planHeader.className = 'section-header flex-between mb-8';
 
+    const planTitleWrap = document.createElement('div');
+    planTitleWrap.className = 'flex-row align-center gap-8';
+
     const planTitle = document.createElement('h3');
     planTitle.className = 'section-title mb-0';
     planTitle.textContent = 'Позиции плана';
-    planHeader.appendChild(planTitle);
+    planTitleWrap.appendChild(planTitle);
+
+    const purchasableLines = lines.filter(l => l.type !== 'labor_own');
+    if (purchasableLines.length > 0) {
+      const doneCount = purchasableLines.filter(l => _isTrueFlag(l.purchased)).length;
+      const progBadge = document.createElement('span');
+      progBadge.className = 'plan-progress-badge';
+      progBadge.textContent = `${doneCount}/${purchasableLines.length} куплено`;
+      planTitleWrap.appendChild(progBadge);
+    }
+
+    planHeader.appendChild(planTitleWrap);
 
     const addLineBtn = document.createElement('button');
     addLineBtn.type = 'button';
@@ -801,10 +815,12 @@ function _summaryRow(label, value, valueClass = '', isHighlight = false) {
  * Элемент позиции плана
  */
 function _createPlanLineItem(line, order, summary, allOps, fullData, pageContainer) {
-  const item = document.createElement('div');
-  item.className = 'plan-item';
-
   const isLabor = line.type === 'labor_own';
+  const isPurchased = !isLabor && _isTrueFlag(line.purchased);
+
+  const item = document.createElement('div');
+  item.className = 'plan-item' + (isPurchased ? ' is-purchased' : '');
+
   const cur = line.currency || order.currency;
   const planAmt = parseFloat(line.plan_amount) || 0;
 
@@ -817,13 +833,42 @@ function _createPlanLineItem(line, order, summary, allOps, fullData, pageContain
 
   const deviation = factAmt - planAmt;
 
+  const rowWrap = document.createElement('div');
+  rowWrap.className = 'plan-item-row-layout';
+
+  if (!isLabor) {
+    const checkBtn = document.createElement('button');
+    checkBtn.type = 'button';
+    checkBtn.className = 'plan-item-check' + (isPurchased ? ' checked' : '');
+    checkBtn.textContent = isPurchased ? '✓' : '';
+    checkBtn.setAttribute('aria-label', isPurchased ? 'Снять отметку «Закуплено»' : 'Отметить как «Закуплено»');
+    checkBtn.title = isPurchased ? 'Закуплено (нажмите, чтобы снять)' : 'Отметить как «Закуплено»';
+    checkBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      line.purchased = !_isTrueFlag(line.purchased);
+      line.updated_at = new Date().toISOString();
+      await put('order_lines', line);
+      await addToOutbox({ sheet: 'order_lines', data: line });
+      scheduleSyncAfterChange();
+      showToast(line.purchased ? 'Отмечено: закуплено' : 'Отметка «Закуплено» снята');
+      renderOrderCard(pageContainer, { id: order.id });
+    });
+    rowWrap.appendChild(checkBtn);
+  }
+
+  const contentWrap = document.createElement('div');
+  contentWrap.className = 'plan-item-content';
+
   // Верхняя строка: Название + План/Факт
   const top = document.createElement('div');
   top.className = 'plan-item-top';
 
   const nameEl = document.createElement('span');
   nameEl.className = 'plan-item-name';
-  nameEl.textContent = line.name || 'Позиция без названия';
+  const nameText = document.createElement('span');
+  nameText.className = 'plan-item-title-text';
+  nameText.textContent = line.name || 'Позиция без названия';
+  nameEl.appendChild(nameText);
   if (line.supplier) {
     const supTag = document.createElement('span');
     supTag.className = 'plan-supplier-tag';
@@ -836,9 +881,9 @@ function _createPlanLineItem(line, order, summary, allOps, fullData, pageContain
   amountEl.className = 'font-bold amount';
   amountEl.textContent = `${fmtAmount.format(factAmt)} / ${fmtAmount.format(planAmt)} ${cur}`;
   top.appendChild(amountEl);
-  item.appendChild(top);
+  contentWrap.appendChild(top);
 
-  // Нижняя строка: Qty/Unit + Отклонение
+  // Нижняя строка: Qty/Unit + статус/отклонение
   const bot = document.createElement('div');
   bot.className = 'plan-item-bot';
 
@@ -852,16 +897,32 @@ function _createPlanLineItem(line, order, summary, allOps, fullData, pageContain
   }
   bot.appendChild(qtyEl);
 
-  const devEl = document.createElement('span');
+  const rightStatus = document.createElement('span');
+  rightStatus.className = 'flex-row align-center gap-6';
+
+  if (isPurchased) {
+    const pBadge = document.createElement('span');
+    pBadge.className = 'plan-purchased-badge';
+    pBadge.textContent = '✓ Закуплено';
+    rightStatus.appendChild(pBadge);
+  }
+
   if (deviation > 0 && !isLabor) {
+    const devEl = document.createElement('span');
     devEl.className = 'text-expense font-bold';
     devEl.textContent = `+${fmtAmount.format(deviation)} (перерасход)`;
+    rightStatus.appendChild(devEl);
   } else if (deviation < 0 && factAmt > 0 && !isLabor) {
+    const devEl = document.createElement('span');
     devEl.className = 'text-income';
     devEl.textContent = `${fmtAmount.format(deviation)} (экономия)`;
+    rightStatus.appendChild(devEl);
   }
-  bot.appendChild(devEl);
-  item.appendChild(bot);
+  bot.appendChild(rightStatus);
+  contentWrap.appendChild(bot);
+
+  rowWrap.appendChild(contentWrap);
+  item.appendChild(rowWrap);
 
   // Тап открывает карточку позиции
   item.addEventListener('click', () => {
@@ -1363,6 +1424,7 @@ function _openAddOrderLineDialog(order, settings, fullData, pageContainer) {
       plan_amount: planAmount,
       currency,
       fact_amount: 0,
+      purchased: false,
       note,
       sort: Date.now(),
       created_at: now,
@@ -1516,6 +1578,24 @@ function _openLineDetailsDialog(line, order, factAmt, planAmt, deviation, allOps
       });
     });
     dialog.appendChild(addFactBtn);
+
+    // Кнопка «Закуплено / снять отметку»
+    const lineIsPurchased = _isTrueFlag(line.purchased);
+    const togglePurchasedBtn = document.createElement('button');
+    togglePurchasedBtn.type = 'button';
+    togglePurchasedBtn.className = 'btn btn-secondary w-full mb-8';
+    togglePurchasedBtn.textContent = lineIsPurchased ? '☑ Закуплено (нажмите, чтобы снять)' : '☐ Отметить как «Закуплено»';
+    togglePurchasedBtn.addEventListener('click', async () => {
+      line.purchased = !lineIsPurchased;
+      line.updated_at = new Date().toISOString();
+      await put('order_lines', line);
+      await addToOutbox({ sheet: 'order_lines', data: line });
+      scheduleSyncAfterChange();
+      showToast(line.purchased ? 'Отмечено: закуплено' : 'Отметка «Закуплено» снята');
+      _closeModal(overlay);
+      renderOrderCard(pageContainer, { id: order.id });
+    });
+    dialog.appendChild(togglePurchasedBtn);
   }
 
   // Кнопки редактирования и удаления позиции
@@ -1702,6 +1782,23 @@ function _openEditOrderLineDialog(line, order, settings, pageContainer) {
   noteGroup.appendChild(nInput);
   form.appendChild(noteGroup);
 
+  // Чекбокс «Закуплено»
+  const purGroup = document.createElement('label');
+  purGroup.className = 'form-check-row' + (tSelect.value === 'labor_own' ? ' hidden' : '');
+  const purCheck = document.createElement('input');
+  purCheck.type = 'checkbox';
+  purCheck.name = 'line-purchased';
+  purCheck.checked = _isTrueFlag(line.purchased);
+  const purText = document.createElement('span');
+  purText.textContent = 'Позиция уже закуплена (приобретена)';
+  purGroup.appendChild(purCheck);
+  purGroup.appendChild(purText);
+  form.appendChild(purGroup);
+
+  tSelect.addEventListener('change', () => {
+    purGroup.classList.toggle('hidden', tSelect.value === 'labor_own');
+  });
+
   const btnGroup = document.createElement('div');
   btnGroup.className = 'modal-buttons';
 
@@ -1718,6 +1815,7 @@ function _openEditOrderLineDialog(line, order, settings, pageContainer) {
     const unitPrice = parseFloat(unitPriceInput.value) || '';
     const planAmount = parseFloat(planInput.value) || 0;
     const note = form.querySelector('[name="line-note"]').value.trim();
+    const purchased = type === 'labor_own' ? false : purCheck.checked;
 
     if (!name) {
       showToast('Укажите название позиции');
@@ -1735,6 +1833,7 @@ function _openEditOrderLineDialog(line, order, settings, pageContainer) {
     line.unit = unit;
     line.unit_price = unitPrice;
     line.plan_amount = planAmount;
+    line.purchased = purchased;
     line.note = note;
     line.updated_at = new Date().toISOString();
 
@@ -2030,6 +2129,7 @@ async function _copyOrder(order, lines) {
       plan_amount: l.plan_amount,
       currency: l.currency || order.currency,
       fact_amount: 0,
+      purchased: false,
       note: l.note || '',
       sort: l.sort || Date.now(),
       created_at: now,
@@ -2085,7 +2185,7 @@ function _parseNum(val) {
   return Number.isFinite(n) ? n : 0;
 }
 
-function _isDeletedFlag(val) {
+function _isTrueFlag(val) {
   return val === true || String(val).trim().toUpperCase() === 'TRUE';
 }
 
@@ -2110,7 +2210,7 @@ export function buildPurchaseListData(selectedOrders, fullData) {
   const aggMap = new Map();
 
   for (const line of order_lines) {
-    if (_isDeletedFlag(line.deleted)) continue;
+    if (_isTrueFlag(line.deleted)) continue;
     const lineOrderId = String(line.order_id ?? '');
     if (!selectedOrderIdsSet.has(lineOrderId)) continue;
 
@@ -2120,14 +2220,15 @@ export function buildPurchaseListData(selectedOrders, fullData) {
     const order = orderMap.get(lineOrderId);
     if (!order) continue;
 
+    const isLinePurchased = _isTrueFlag(line.purchased);
     const summary = summaryMap.get(lineOrderId);
     const factAmt = (summary && summary.factByLine && summary.factByLine[line.id]) || 0;
     const planAmt = _parseNum(line.plan_amount);
-    const remainAmt = Math.max(0, planAmt - factAmt);
+    const remainAmt = isLinePurchased ? 0 : Math.max(0, planAmt - factAmt);
 
     const planQty = _parseNum(line.qty);
-    let remainQty = planQty;
-    if (planQty > 0 && planAmt > 0) {
+    let remainQty = isLinePurchased ? 0 : planQty;
+    if (!isLinePurchased && planQty > 0 && planAmt > 0) {
       if (factAmt >= planAmt) {
         remainQty = 0;
       } else {
@@ -2156,11 +2257,15 @@ export function buildPurchaseListData(selectedOrders, fullData) {
         notes: new Set(),
         suppliers: new Set(),
         unitPrices: new Set(),
+        hasUnpurchasedLine: false,
         checked: false
       });
     }
 
     const item = aggMap.get(key);
+    if (!isLinePurchased) {
+      item.hasUnpurchasedLine = true;
+    }
     if (planQty > 0) {
       item.hasQty = true;
       item.totalPlanQty = Math.round((item.totalPlanQty + planQty) * 100) / 100;
@@ -2186,8 +2291,9 @@ export function buildPurchaseListData(selectedOrders, fullData) {
     }
   }
 
-  // Распределяем по категориям (динамически + из настроек)
+  // Если все объединённые строки по позиции уже отмечены как «Закуплено», помечаем checked = true
   for (const item of aggMap.values()) {
+    item.checked = !item.hasUnpurchasedLine;
     if (!groupsByType[item.type]) groupsByType[item.type] = [];
     groupsByType[item.type].push(item);
   }
@@ -2381,7 +2487,7 @@ function _openPurchaseListDialog(selectedOrders, fullData, pageContainer) {
     chipAll.className = 'chip active';
     chipAll.textContent = `Все (${totalCount})`;
 
-    const remainingCount = allItems.filter(i => (i.hasQty ? i.totalRemainQty > 0 : i.totalRemainAmt > 0)).length;
+    const remainingCount = allItems.filter(i => !i.checked && (i.hasQty ? i.totalRemainQty > 0 : i.totalRemainAmt > 0)).length;
     const chipRemain = document.createElement('button');
     chipRemain.type = 'button';
     chipRemain.className = 'chip';
@@ -2457,7 +2563,7 @@ function _openPurchaseListDialog(selectedOrders, fullData, pageContainer) {
       for (const catKey of categoryKeys) {
         let catItems = groupsByType[catKey] || [];
         if (showOnlyRemaining) {
-          catItems = catItems.filter(i => (i.hasQty ? i.totalRemainQty > 0 : i.totalRemainAmt > 0));
+          catItems = catItems.filter(i => !i.checked && (i.hasQty ? i.totalRemainQty > 0 : i.totalRemainAmt > 0));
         }
         if (selectedSupplier === '__none__') {
           catItems = catItems.filter(i => i.suppliers.size === 0);
