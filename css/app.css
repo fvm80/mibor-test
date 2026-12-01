@@ -1996,7 +1996,7 @@ ul, ol { list-style: none; }
   margin-bottom: 10px;
   box-shadow: var(--shadow-sm);
   cursor: pointer;
-  transition: transform var(--transition), box-shadow var(--transition);
+  transition: transform var(--transition), box-shadow var(--transition), background-color var(--transition), border-color var(--transition);
 }
 
 .plan-item:hover {
@@ -2007,22 +2007,143 @@ ul, ol { list-style: none; }
   transform: scale(0.99);
 }
 
+.plan-item.is-purchased {
+  background: #ECEFF4;
+  border-color: #CBD5E1;
+  box-shadow: none;
+}
+
+.plan-item.is-purchased .plan-item-title-text {
+  color: #64748B;
+  text-decoration: line-through;
+}
+
+.plan-item.is-purchased .plan-item-name {
+  color: #64748B;
+}
+
+.plan-item.is-purchased .amount {
+  color: #64748B;
+}
+
+.plan-item.is-purchased .plan-supplier-tag {
+  opacity: 0.7;
+  text-decoration: none;
+}
+
+.plan-item-row-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.plan-item-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.plan-item-check {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border-radius: 6px;
+  border: 2px solid #CBD5E1;
+  background: #FFFFFF;
+  color: #FFFFFF;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.plan-item-check::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+
+.plan-item-check.checked {
+  background: #64748B;
+  border-color: #64748B;
+}
+
+.plan-purchased-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+  background: #E2E8F0;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.plan-progress-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  background: #E2E8F0;
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+.form-check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  background: #F8FAFC;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.form-check-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
 .plan-item-top {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
+  gap: 8px;
   margin-bottom: 4px;
+}
+
+.plan-item-top .amount {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .plan-item-name {
   font-weight: 600;
   font-size: 14px;
+  min-width: 0;
+  word-break: break-word;
 }
 
 .plan-item-bot {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
   font-size: 12px;
   color: var(--color-text-secondary);
 }
