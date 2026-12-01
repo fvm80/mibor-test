@@ -1839,6 +1839,7 @@ ul, ol { list-style: none; }
    ============================================================ */
 .orders-control-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -2174,9 +2175,10 @@ ul, ol { list-style: none; }
 /* Панель выбора заказов */
 .purchase-select-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   padding: 12px 14px;
   background: #FFFFFF;
   border: 1px solid var(--color-primary);
@@ -2221,25 +2223,47 @@ ul, ol { list-style: none; }
 
 /* Модальное окно списка закупок */
 .purchase-modal {
-  max-height: 88vh;
+  max-height: 85dvh;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .purchase-modal-sub {
   line-height: 1.4;
   word-break: break-word;
+  flex-shrink: 0;
 }
 
 .purchase-filters {
   flex-wrap: wrap;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.purchase-supplier-select {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 17px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 500;
+  max-width: 100%;
+  cursor: pointer;
 }
 
 .purchase-items-container {
+  flex: 1 1 auto;
+  min-height: 120px;
   overflow-y: auto;
-  max-height: 52vh;
   padding-right: 2px;
   margin-right: -2px;
+}
+
+.purchase-modal-footer {
+  flex-shrink: 0;
 }
 
 .purchase-cat-header {
@@ -2366,6 +2390,57 @@ ul, ol { list-style: none; }
   justify-content: center;
   gap: 8px;
   box-shadow: 0 4px 12px rgba(37, 99, 235, 0.2);
+}
+
+.purchase-supplier-badge {
+  font-size: 11px;
+  font-weight: 500;
+  color: #065F46;
+  background: #ECFDF5;
+  border: 1px solid #A7F3D0;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.plan-supplier-tag {
+  display: inline-block;
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #065F46;
+  background: #ECFDF5;
+  border: 1px solid #A7F3D0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+
+.supplier-list-item {
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+}
+
+.supplier-item-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.supplier-item-name {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--color-text);
+  word-break: break-word;
+}
+
+.supplier-item-meta {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  margin-top: 2px;
+  word-break: break-word;
 }
 
 
