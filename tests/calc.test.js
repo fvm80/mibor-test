@@ -470,6 +470,32 @@ describe('Настройки позиций плана, магазины и сп
     assert.isTrue(text.includes('12345'));
     assert.isTrue(text.includes('Транспортные расходы'));
   });
+
+  it('buildPurchaseListData учитывает отметку purchased ("Закуплено") по каждой позиции заказа', () => {
+    const o1 = { id: 'o1', name: 'Кухня', currency: 'MDL', status: 'in_progress' };
+    const o2 = { id: 'o2', name: 'Шкаф', currency: 'MDL', status: 'in_progress' };
+    const lines = [
+      { id: 'l1', order_id: 'o1', type: 'material', name: 'Фанера', qty: 2, unit: 'лист', plan_amount: 1000, currency: 'MDL', purchased: true },
+      { id: 'l2', order_id: 'o2', type: 'material', name: 'Фанера', qty: 3, unit: 'лист', plan_amount: 1500, currency: 'MDL', purchased: 'FALSE' },
+      { id: 'l3', order_id: 'o1', type: 'material', name: 'Петли', qty: 10, unit: 'шт', plan_amount: 400, currency: 'MDL', purchased: 'TRUE' }
+    ];
+    const res = buildPurchaseListData([o1, o2], {
+      order_lines: lines,
+      ops: [],
+      rates: [],
+      settings: [{ key: 'base_currency', value: 'MDL' }]
+    });
+    const fanera = res.allItems.find(i => i.name === 'Фанера');
+    const petli = res.allItems.find(i => i.name === 'Петли');
+    assert.equal(fanera.totalPlanQty, 5);
+    assert.equal(fanera.totalRemainQty, 3);
+    assert.equal(fanera.totalRemainAmt, 1500);
+    assert.isTrue(!fanera.checked);
+
+    assert.equal(petli.totalRemainQty, 0);
+    assert.equal(petli.totalRemainAmt, 0);
+    assert.isTrue(petli.checked);
+  });
 });
 
 // === Экспорт для запуска ===
