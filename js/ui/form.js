@@ -1,7 +1,7 @@
 // form.js — Форма ввода дохода/расхода (нижняя шторка)
 // Быстрый ввод: ＋ для дохода, － для расхода
 
-import { getAll, put, addToOutbox, getMeta, setMeta, getActiveData } from '../db.js';
+import { getAll, put, addToOutbox, getMeta, setMeta, getActiveData, getSuppliers } from '../db.js';
 import { scheduleSyncAfterChange } from '../sync.js';
 import { showToast } from './toast.js';
 import { getTodayDateString } from '../dates.js';
@@ -131,8 +131,12 @@ export async function openForm(type = 'income', presets = {}) {
   const dateGroup = createField('Дата', 'date', 'date', { value: today });
   form.appendChild(dateGroup);
 
-  // Автоподсказки из прошлых значений
-  const pastCounterparties = [...new Set(data.ops.map(o => o.counterparty).filter(Boolean))];
+  // Автоподсказки из прошлых значений и справочника магазинов/партнёров
+  const supplierNames = getSuppliers(settings).map(s => s.name);
+  const pastCounterparties = [...new Set([
+    ...supplierNames,
+    ...data.ops.map(o => o.counterparty).filter(Boolean)
+  ])];
   const pastPurposes = [...new Set(data.ops.map(o => o.purpose).filter(Boolean))];
 
   // Контрагент

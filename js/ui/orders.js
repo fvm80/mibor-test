@@ -1,7 +1,7 @@
 // orders.js — Раздел «Заказы» (#/orders и #/orders/:id)
 // Список заказов, фильтры, создание, карточка заказа, план/факт, позиции, завершение с долгом
 
-import { getActiveData, put, addToOutbox, getAll } from '../db.js';
+import { getActiveData, put, addToOutbox, getAll, getOrderLineTypes, getOrderLineTypeName, getSuppliers } from '../db.js';
 import { calcOrderSummary } from '../calc.js';
 import { scheduleSyncAfterChange } from '../sync.js';
 import { navigate, getCurrentHash, isCurrentRender, nextRenderSeq } from '../router.js';
@@ -13,14 +13,6 @@ const fmtAmount = new Intl.NumberFormat('ru-RU', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2
 });
-
-const TYPE_NAMES = {
-  material: 'Материалы',
-  service: 'Услуги подрядчиков',
-  overhead: 'Накладные расходы',
-  labor_own: 'Моя работа (не деньги)',
-  other: 'Прочее'
-};
 
 const STATUS_NAMES = {
   planned: 'Запланирован',
@@ -585,14 +577,16 @@ export async function renderOrderCard(container, params, renderId) {
         grouped[t].push(line);
       }
 
-      // Порядок вывода групп
-      const orderTypes = ['material', 'service', 'overhead', 'labor_own', 'other'];
+      // Порядок вывода групп: сначала типы из настроек, затем нестандартные (если остались в данных)
+      const configuredTypes = getOrderLineTypes(settings).map(t => t.key);
+      const extraTypes = Object.keys(grouped).filter(t => !configuredTypes.includes(t));
+      const orderTypes = [...configuredTypes, ...extraTypes];
       for (const t of orderTypes) {
         if (!grouped[t] || grouped[t].length === 0) continue;
 
         const gTitle = document.createElement('div');
         gTitle.className = 'plan-group-title';
-        gTitle.textContent = TYPE_NAMES[t] || t;
+        gTitle.textContent = getOrderLineTypeName(t, settings);
         planSection.appendChild(gTitle);
 
         for (const line of grouped[t]) {
@@ -632,7 +626,7 @@ export async function renderOrderCard(container, params, renderId) {
         linkBtn.className = 'btn btn-secondary btn-sm';
         linkBtn.textContent = 'Привязать к позиции';
         linkBtn.addEventListener('click', () => {
-          _openLinkOpToLineDialog(op, lines, order, container);
+          _openLinkOpToLineDialog(op, lines, order, settings, container);
         });
         opRow.appendChild(linkBtn);
 
@@ -830,6 +824,12 @@ function _createPlanLineItem(line, order, summary, allOps, fullData, pageContain
   const nameEl = document.createElement('span');
   nameEl.className = 'plan-item-name';
   nameEl.textContent = line.name || 'Позиция без названия';
+  if (line.supplier) {
+    const supTag = document.createElement('span');
+    supTag.className = 'plan-supplier-tag';
+    supTag.textContent = `🏪 ${line.supplier}`;
+    nameEl.appendChild(supTag);
+  }
   top.appendChild(nameEl);
 
   const amountEl = document.createElement('span');
@@ -1192,6 +1192,8 @@ function _openEditOrderHeaderDialog(order, orderOps, settings, fullData, pageCon
  */
 function _openAddOrderLineDialog(order, settings, fullData, pageContainer) {
   const currencies = _getSettingJSON(settings, 'currencies', ['MDL', 'USD', 'EUR']);
+  const orderLineTypes = getOrderLineTypes(settings);
+  const suppliers = getSuppliers(settings);
 
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
@@ -1216,10 +1218,10 @@ function _openAddOrderLineDialog(order, settings, fullData, pageContainer) {
 
   const tSelect = document.createElement('select');
   tSelect.name = 'line-type';
-  for (const [tKey, tName] of Object.entries(TYPE_NAMES)) {
+  for (const tItem of orderLineTypes) {
     const opt = document.createElement('option');
-    opt.value = tKey;
-    opt.textContent = tName;
+    opt.value = tItem.key;
+    opt.textContent = tItem.name;
     tSelect.appendChild(opt);
   }
   typeGroup.appendChild(tSelect);
@@ -1230,6 +1232,33 @@ function _openAddOrderLineDialog(order, settings, fullData, pageContainer) {
     placeholder: 'Например: ДСП, ручки, монтаж',
     required: true
   }));
+
+  // Магазин / партнёр (скрывается для labor_own)
+  const supGroup = document.createElement('div');
+  supGroup.className = 'form-group' + (tSelect.value === 'labor_own' ? ' hidden' : '');
+  const supLabel = document.createElement('label');
+  supLabel.textContent = 'Магазин / партнёр';
+  supGroup.appendChild(supLabel);
+
+  const supSelect = document.createElement('select');
+  supSelect.name = 'line-supplier';
+  const noSupOpt = document.createElement('option');
+  noSupOpt.value = '';
+  noSupOpt.textContent = suppliers.length > 0 ? '— не выбран —' : '— не выбран (добавьте в Настройках) —';
+  supSelect.appendChild(noSupOpt);
+
+  for (const s of suppliers) {
+    const opt = document.createElement('option');
+    opt.value = s.name;
+    opt.textContent = s.phone ? `${s.name} (${s.phone})` : s.name;
+    supSelect.appendChild(opt);
+  }
+  supGroup.appendChild(supSelect);
+  form.appendChild(supGroup);
+
+  tSelect.addEventListener('change', () => {
+    supGroup.classList.toggle('hidden', tSelect.value === 'labor_own');
+  });
 
   // Количество и единица
   const qtyRow = document.createElement('div');
@@ -1304,6 +1333,7 @@ function _openAddOrderLineDialog(order, settings, fullData, pageContainer) {
   saveBtn.addEventListener('click', async () => {
     const type = tSelect.value;
     const name = form.querySelector('[name="line-name"]').value.trim();
+    const supplier = type === 'labor_own' ? '' : supSelect.value;
     const qty = parseFloat(qtyInput.value) || '';
     const unit = form.querySelector('[name="line-unit"]').value.trim();
     const unitPrice = parseFloat(unitPriceInput.value) || '';
@@ -1326,6 +1356,7 @@ function _openAddOrderLineDialog(order, settings, fullData, pageContainer) {
       order_id: order.id,
       type,
       name,
+      supplier,
       qty,
       unit,
       unit_price: unitPrice,
@@ -1374,6 +1405,7 @@ function _openAddOrderLineDialog(order, settings, fullData, pageContainer) {
  * Карточка позиции плана (детализация, список расходов, кнопка «+ Факт»)
  */
 function _openLineDetailsDialog(line, order, factAmt, planAmt, deviation, allOps, fullData, pageContainer) {
+  const settings = (fullData && fullData.settings) || [];
   const isLabor = line.type === 'labor_own';
   const cur = line.currency || order.currency;
 
@@ -1390,7 +1422,8 @@ function _openLineDetailsDialog(line, order, factAmt, planAmt, deviation, allOps
 
   const sub = document.createElement('div');
   sub.className = 'modal-subtitle';
-  sub.textContent = `${TYPE_NAMES[line.type] || line.type} · План: ${fmtAmount.format(planAmt)} ${cur}`;
+  const typeLabel = getOrderLineTypeName(line.type, settings);
+  sub.textContent = `${typeLabel}${line.supplier ? ` · 🏪 ${line.supplier}` : ''} · План: ${fmtAmount.format(planAmt)} ${cur}`;
   dialog.appendChild(sub);
 
   // Сводка по позиции
@@ -1478,7 +1511,8 @@ function _openLineDetailsDialog(line, order, factAmt, planAmt, deviation, allOps
         orderId: order.id,
         orderLineId: line.id,
         currency: line.currency || order.currency,
-        purpose: line.name
+        purpose: line.name,
+        counterparty: line.supplier || ''
       });
     });
     dialog.appendChild(addFactBtn);
@@ -1494,7 +1528,7 @@ function _openLineDetailsDialog(line, order, factAmt, planAmt, deviation, allOps
   editBtn.textContent = '✎ Изменить';
   editBtn.addEventListener('click', () => {
     _closeModal(overlay);
-    _openEditOrderLineDialog(line, order, pageContainer);
+    _openEditOrderLineDialog(line, order, settings, pageContainer);
   });
   actionRow.appendChild(editBtn);
 
@@ -1539,7 +1573,10 @@ function _openLineDetailsDialog(line, order, factAmt, planAmt, deviation, allOps
 /**
  * Редактирование существующей позиции плана
  */
-function _openEditOrderLineDialog(line, order, pageContainer) {
+function _openEditOrderLineDialog(line, order, settings, pageContainer) {
+  const orderLineTypes = getOrderLineTypes(settings);
+  const suppliers = getSuppliers(settings);
+
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
 
@@ -1554,7 +1591,75 @@ function _openEditOrderLineDialog(line, order, pageContainer) {
   const form = document.createElement('form');
   form.addEventListener('submit', e => e.preventDefault());
 
+  // Тип позиции
+  const typeGroup = document.createElement('div');
+  typeGroup.className = 'form-group';
+  const tLabel = document.createElement('label');
+  tLabel.textContent = 'Тип позиции';
+  typeGroup.appendChild(tLabel);
+
+  const tSelect = document.createElement('select');
+  tSelect.name = 'line-type';
+  const currentType = line.type || 'other';
+  const hasCurrentType = orderLineTypes.some(t => t.key === currentType);
+  for (const tItem of orderLineTypes) {
+    const opt = document.createElement('option');
+    opt.value = tItem.key;
+    opt.textContent = tItem.name;
+    if (tItem.key === currentType) opt.selected = true;
+    tSelect.appendChild(opt);
+  }
+  if (!hasCurrentType) {
+    const opt = document.createElement('option');
+    opt.value = currentType;
+    opt.textContent = currentType;
+    opt.selected = true;
+    tSelect.appendChild(opt);
+  }
+  typeGroup.appendChild(tSelect);
+  form.appendChild(typeGroup);
+
   form.appendChild(_fieldGroup('Название позиции', 'text', 'line-name', { value: line.name, required: true }));
+
+  // Магазин / партнёр
+  const supGroup = document.createElement('div');
+  supGroup.className = 'form-group' + (tSelect.value === 'labor_own' ? ' hidden' : '');
+  const supLabel = document.createElement('label');
+  supLabel.textContent = 'Магазин / партнёр';
+  supGroup.appendChild(supLabel);
+
+  const supSelect = document.createElement('select');
+  supSelect.name = 'line-supplier';
+  const noSupOpt = document.createElement('option');
+  noSupOpt.value = '';
+  noSupOpt.textContent = suppliers.length > 0 ? '— не выбран —' : '— не выбран (добавьте в Настройках) —';
+  supSelect.appendChild(noSupOpt);
+
+  const curSupplier = String(line.supplier || '').trim();
+  let foundSupplier = false;
+  for (const s of suppliers) {
+    const opt = document.createElement('option');
+    opt.value = s.name;
+    opt.textContent = s.phone ? `${s.name} (${s.phone})` : s.name;
+    if (curSupplier && s.name === curSupplier) {
+      opt.selected = true;
+      foundSupplier = true;
+    }
+    supSelect.appendChild(opt);
+  }
+  if (curSupplier && !foundSupplier) {
+    const opt = document.createElement('option');
+    opt.value = curSupplier;
+    opt.textContent = curSupplier;
+    opt.selected = true;
+    supSelect.appendChild(opt);
+  }
+  supGroup.appendChild(supSelect);
+  form.appendChild(supGroup);
+
+  tSelect.addEventListener('change', () => {
+    supGroup.classList.toggle('hidden', tSelect.value === 'labor_own');
+  });
 
   const qtyRow = document.createElement('div');
   qtyRow.className = 'flex-row gap-8';
@@ -1605,7 +1710,9 @@ function _openEditOrderLineDialog(line, order, pageContainer) {
   saveBtn.className = 'btn btn-primary';
   saveBtn.textContent = 'Сохранить';
   saveBtn.addEventListener('click', async () => {
+    const type = tSelect.value;
     const name = form.querySelector('[name="line-name"]').value.trim();
+    const supplier = type === 'labor_own' ? '' : supSelect.value;
     const qty = parseFloat(qtyInput.value) || '';
     const unit = form.querySelector('[name="line-unit"]').value.trim();
     const unitPrice = parseFloat(unitPriceInput.value) || '';
@@ -1621,7 +1728,9 @@ function _openEditOrderLineDialog(line, order, pageContainer) {
       return;
     }
 
+    line.type = type;
     line.name = name;
+    line.supplier = supplier;
     line.qty = qty;
     line.unit = unit;
     line.unit_price = unitPrice;
@@ -1663,7 +1772,7 @@ function _openEditOrderLineDialog(line, order, pageContainer) {
 /**
  * Привязка внепланового расхода к позиции плана
  */
-function _openLinkOpToLineDialog(op, lines, order, pageContainer) {
+function _openLinkOpToLineDialog(op, lines, order, settings, pageContainer) {
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
 
@@ -1693,7 +1802,7 @@ function _openLinkOpToLineDialog(op, lines, order, pageContainer) {
   for (const line of lines.filter(l => l.type !== 'labor_own')) {
     const opt = document.createElement('option');
     opt.value = line.id;
-    opt.textContent = `${line.name} (${TYPE_NAMES[line.type] || line.type})`;
+    opt.textContent = `${line.name} (${getOrderLineTypeName(line.type, settings)})`;
     select.appendChild(opt);
   }
   group.appendChild(select);
@@ -1914,6 +2023,7 @@ async function _copyOrder(order, lines) {
       order_id: newOrderId,
       type: l.type,
       name: l.name,
+      supplier: l.supplier || '',
       qty: l.qty,
       unit: l.unit,
       unit_price: l.unit_price,
@@ -1967,117 +2077,55 @@ async function _copyToClipboard(text) {
   return ok;
 }
 
-/**
- * Формирование форматированного текста списка закупок для WhatsApp
- */
-function _buildWhatsAppText(selectedOrders, groupsByType, totalSum, currency) {
-  const CATEGORY_ICONS = {
-    material: '📦 Материалы',
-    service: '🔧 Услуги подрядчиков',
-    overhead: '⚡ Накладные расходы',
-    other: '📌 Прочее'
-  };
+function _parseNum(val) {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  if (val === null || val === undefined || val === '') return 0;
+  const s = String(val).replace(/\s+/g, '').replace(',', '.');
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? n : 0;
+}
 
-  const lines = [];
-  lines.push('🛒 *Список закупок*');
-  const orderNames = selectedOrders.map(o => o.name || 'Заказ').join(', ');
-  lines.push(`Заказы: ${orderNames}`);
-  lines.push('──────────────────────');
-
-  let totalItemsCount = 0;
-
-  for (const catKey of ['material', 'service', 'overhead', 'other']) {
-    const items = groupsByType[catKey];
-    if (!items || items.length === 0) continue;
-
-    lines.push('');
-    lines.push(`*${CATEGORY_ICONS[catKey] || catKey}:*`);
-
-    for (const item of items) {
-      totalItemsCount++;
-      const mark = item.checked ? '✅' : '▫️';
-      let qtyPart = '';
-      if (item.hasQty) {
-        qtyPart = ` — ${item.totalRemainQty || item.totalPlanQty} ${item.unit || 'шт'}`;
-      }
-
-      let pricePart = '';
-      const upArr = item.unitPrices ? Array.from(item.unitPrices) : [];
-      if (upArr.length === 1) {
-        pricePart = ` (цена: ${fmtAmount.format(upArr[0])} ${item.currency})`;
-      } else if (upArr.length > 1) {
-        pricePart = ` (цена: ${fmtAmount.format(upArr[0])}..${fmtAmount.format(upArr[upArr.length - 1])} ${item.currency})`;
-      }
-
-      let amtPart = '';
-      if (item.totalRemainAmt > 0) {
-        amtPart = ` [~${fmtAmount.format(item.totalRemainAmt)} ${item.currency}]`;
-      }
-
-      let orderPart = '';
-      if (selectedOrders.length > 1) {
-        orderPart = ` (${Array.from(item.orderNames).join(', ')})`;
-      }
-
-      lines.push(`${mark} *${item.name}*${qtyPart}${pricePart}${amtPart}${orderPart}`);
-
-      if (item.notes && item.notes.size > 0) {
-        lines.push(`   💬 _Примечание: ${Array.from(item.notes).join('; ')}_`);
-      }
-    }
-  }
-
-  lines.push('');
-  lines.push('──────────────────────');
-  lines.push(`Всего позиций: ${totalItemsCount}`);
-  if (totalSum > 0) {
-    lines.push(`Примерный бюджет: ~${fmtAmount.format(totalSum)} ${currency}`);
-  }
-
-  return lines.join('\n');
+function _isDeletedFlag(val) {
+  return val === true || String(val).trim().toUpperCase() === 'TRUE';
 }
 
 /**
- * Диалог формирования списка закупок
+ * Построить агрегированные данные списка закупок (экспортируется для тестов)
  */
-function _openPurchaseListDialog(selectedOrders, fullData, pageContainer) {
-  const { order_lines, ops, rates, settings } = fullData;
+export function buildPurchaseListData(selectedOrders, fullData) {
+  const { order_lines = [], ops = [], rates = [], settings = [] } = fullData || {};
   const baseCurrency = _getSetting(settings, 'base_currency', 'MDL');
+  const orderLineTypes = getOrderLineTypes(settings);
 
-  const selectedOrderIdsSet = new Set(selectedOrders.map(o => o.id));
-  const orderMap = new Map(selectedOrders.map(o => [o.id, o]));
+  const selectedOrderIdsSet = new Set(selectedOrders.map(o => String(o.id)));
+  const orderMap = new Map(selectedOrders.map(o => [String(o.id), o]));
 
   // Предварительно считаем факт для каждого заказа
   const summaryMap = new Map();
   for (const order of selectedOrders) {
-    summaryMap.set(order.id, calcOrderSummary(order, order_lines, ops, rates, baseCurrency));
+    summaryMap.set(String(order.id), calcOrderSummary(order, order_lines, ops, rates, baseCurrency));
   }
 
-  // Собираем и группируем позиции
-  const CATEGORY_KEYS = ['material', 'service', 'overhead', 'other'];
-  const groupsByType = {
-    material: [],
-    service: [],
-    overhead: [],
-    other: []
-  };
-
+  const groupsByType = {};
   const aggMap = new Map();
 
   for (const line of order_lines) {
-    if (line.deleted) continue;
-    if (!selectedOrderIdsSet.has(line.order_id)) continue;
-    if (line.type === 'labor_own') continue;
+    if (_isDeletedFlag(line.deleted)) continue;
+    const lineOrderId = String(line.order_id ?? '');
+    if (!selectedOrderIdsSet.has(lineOrderId)) continue;
 
-    const order = orderMap.get(line.order_id);
+    const normType = String(line.type || 'other').trim() || 'other';
+    if (normType === 'labor_own') continue;
+
+    const order = orderMap.get(lineOrderId);
     if (!order) continue;
 
-    const summary = summaryMap.get(order.id);
+    const summary = summaryMap.get(lineOrderId);
     const factAmt = (summary && summary.factByLine && summary.factByLine[line.id]) || 0;
-    const planAmt = parseFloat(line.plan_amount) || 0;
+    const planAmt = _parseNum(line.plan_amount);
     const remainAmt = Math.max(0, planAmt - factAmt);
 
-    const planQty = parseFloat(line.qty) || 0;
+    const planQty = _parseNum(line.qty);
     let remainQty = planQty;
     if (planQty > 0 && planAmt > 0) {
       if (factAmt >= planAmt) {
@@ -2087,10 +2135,10 @@ function _openPurchaseListDialog(selectedOrders, fullData, pageContainer) {
       }
     }
 
-    const normType = groupsByType[line.type] ? line.type : 'other';
-    const normName = (line.name || 'Без названия').trim();
-    const normUnit = (line.unit || '').trim();
-    const key = `${normType}:::${normName.toLowerCase()}:::${normUnit.toLowerCase()}`;
+    const normName = String(line.name ?? '').trim() || 'Без названия';
+    const normUnit = String(line.unit ?? '').trim();
+    const normCur = String(line.currency || order.currency || baseCurrency).trim() || baseCurrency;
+    const key = `${normType}:::${normName.toLowerCase()}:::${normUnit.toLowerCase()}:::${normCur.toUpperCase()}`;
 
     if (!aggMap.has(key)) {
       aggMap.set(key, {
@@ -2103,9 +2151,10 @@ function _openPurchaseListDialog(selectedOrders, fullData, pageContainer) {
         hasQty: false,
         totalPlanAmt: 0,
         totalRemainAmt: 0,
-        currency: line.currency || order.currency,
+        currency: normCur,
         orderNames: new Set(),
         notes: new Set(),
+        suppliers: new Set(),
         unitPrices: new Set(),
         checked: false
       });
@@ -2114,259 +2163,477 @@ function _openPurchaseListDialog(selectedOrders, fullData, pageContainer) {
     const item = aggMap.get(key);
     if (planQty > 0) {
       item.hasQty = true;
-      item.totalPlanQty += planQty;
-      item.totalRemainQty += remainQty;
+      item.totalPlanQty = Math.round((item.totalPlanQty + planQty) * 100) / 100;
+      item.totalRemainQty = Math.round((item.totalRemainQty + remainQty) * 100) / 100;
     }
-    item.totalPlanAmt += planAmt;
-    item.totalRemainAmt += remainAmt;
-    item.orderNames.add(order.name || 'Заказ');
-    if (line.note && line.note.trim()) {
-      item.notes.add(line.note.trim());
+    item.totalPlanAmt = Math.round((item.totalPlanAmt + planAmt) * 100) / 100;
+    item.totalRemainAmt = Math.round((item.totalRemainAmt + remainAmt) * 100) / 100;
+    item.orderNames.add(String(order.name ?? '').trim() || 'Заказ');
+
+    const normNote = String(line.note ?? '').trim();
+    if (normNote) {
+      item.notes.add(normNote);
     }
-    const up = parseFloat(line.unit_price);
-    if (!isNaN(up) && up > 0) {
+
+    const normSupplier = String(line.supplier ?? '').trim();
+    if (normSupplier) {
+      item.suppliers.add(normSupplier);
+    }
+
+    const up = _parseNum(line.unit_price);
+    if (up > 0) {
       item.unitPrices.add(up);
     }
   }
 
-  // Распределяем по категориям
+  // Распределяем по категориям (динамически + из настроек)
   for (const item of aggMap.values()) {
+    if (!groupsByType[item.type]) groupsByType[item.type] = [];
     groupsByType[item.type].push(item);
   }
 
+  const configuredKeys = orderLineTypes
+    .map(t => t.key)
+    .filter(k => k !== 'labor_own');
+  const extraKeys = Object.keys(groupsByType).filter(k => !configuredKeys.includes(k));
+  const categoryKeys = [...configuredKeys, ...extraKeys];
+
   // Сортировка внутри категорий
-  for (const t of CATEGORY_KEYS) {
-    groupsByType[t].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  for (const t of categoryKeys) {
+    if (groupsByType[t]) {
+      groupsByType[t].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    }
   }
 
   const allItems = Array.from(aggMap.values());
-  const totalCount = allItems.length;
+  const allSuppliers = [...new Set(
+    allItems.flatMap(i => Array.from(i.suppliers))
+  )].sort((a, b) => a.localeCompare(b, 'ru'));
 
-  const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay';
+  return {
+    baseCurrency,
+    settings,
+    categoryKeys,
+    groupsByType,
+    allItems,
+    allSuppliers
+  };
+}
 
-  const dialog = document.createElement('div');
-  dialog.className = 'modal-dialog modal-wide purchase-modal';
+/**
+ * Формирование форматированного текста списка закупок для WhatsApp
+ */
+export function formatPurchaseWhatsAppText(selectedOrders, categoryKeys, groupsByType, settings = [], supplierFilter = 'all') {
+  const TYPE_ICONS = {
+    material: '📦',
+    service: '🔧',
+    overhead: '⚡',
+    other: '📌'
+  };
 
-  // Крестик закрытия
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'modal-close';
-  closeBtn.textContent = '×';
-  closeBtn.setAttribute('aria-label', 'Закрыть');
-  closeBtn.addEventListener('click', () => _closeModal(overlay));
-  dialog.appendChild(closeBtn);
+  const lines = [];
+  lines.push('🛒 *Список закупок*');
+  const orderNames = selectedOrders.map(o => String(o.name ?? '').trim() || 'Заказ').join(', ');
+  lines.push(`Заказы: ${orderNames}`);
+  if (supplierFilter && supplierFilter !== 'all') {
+    lines.push(`Магазин / партнёр: ${supplierFilter === '__none__' ? 'Без магазина' : supplierFilter}`);
+  }
+  lines.push('──────────────────────');
 
-  // Заголовок
-  const title = document.createElement('h3');
-  title.className = 'modal-title';
-  title.textContent = '🛒 Список закупок';
-  dialog.appendChild(title);
+  let totalItemsCount = 0;
+  const totalsByCurrency = {};
 
-  const orderNamesList = selectedOrders.map(o => o.name || 'Заказ').join(', ');
-  const subTitle = document.createElement('div');
-  subTitle.className = 'purchase-modal-sub text-secondary font-xs mb-12';
-  subTitle.textContent = `Заказы (${selectedOrders.length}): ${orderNamesList}`;
-  dialog.appendChild(subTitle);
+  for (const catKey of categoryKeys) {
+    const items = groupsByType[catKey];
+    if (!items || items.length === 0) continue;
 
-  // Если позиций нет
-  if (totalCount === 0) {
-    const emptyMsg = document.createElement('p');
-    emptyMsg.className = 'placeholder-text my-24';
-    emptyMsg.textContent = 'В выбранных заказах нет плановых позиций (материалов, услуг или накладных расходов).';
-    dialog.appendChild(emptyMsg);
+    lines.push('');
+    const catName = getOrderLineTypeName(catKey, settings);
+    const catIcon = TYPE_ICONS[catKey] || '📋';
+    lines.push(`*${catIcon} ${catName}:*`);
 
-    const closeBottomBtn = document.createElement('button');
-    closeBottomBtn.type = 'button';
-    closeBottomBtn.className = 'btn btn-secondary w-full mt-16';
-    closeBottomBtn.textContent = 'Закрыть';
-    closeBottomBtn.addEventListener('click', () => _closeModal(overlay));
-    dialog.appendChild(closeBottomBtn);
+    for (const item of items) {
+      totalItemsCount++;
+      const mark = item.checked ? '✅' : '▫️';
+      let qtyPart = '';
+      if (item.hasQty) {
+        qtyPart = ` — ${item.totalRemainQty || item.totalPlanQty} ${item.unit || 'шт'}`;
+      }
+
+      let pricePart = '';
+      const upArr = item.unitPrices ? Array.from(item.unitPrices).sort((a, b) => a - b) : [];
+      if (upArr.length === 1) {
+        pricePart = ` (цена: ${fmtAmount.format(upArr[0])} ${item.currency})`;
+      } else if (upArr.length > 1) {
+        pricePart = ` (цена: ${fmtAmount.format(upArr[0])}..${fmtAmount.format(upArr[upArr.length - 1])} ${item.currency})`;
+      }
+
+      let amtPart = '';
+      if (item.totalRemainAmt > 0) {
+        amtPart = ` [~${fmtAmount.format(item.totalRemainAmt)} ${item.currency}]`;
+        totalsByCurrency[item.currency] = (totalsByCurrency[item.currency] || 0) + item.totalRemainAmt;
+      }
+
+      let supPart = '';
+      if (item.suppliers && item.suppliers.size > 0) {
+        supPart = ` · 🏪 ${Array.from(item.suppliers).join(', ')}`;
+      }
+
+      let orderPart = '';
+      if (selectedOrders.length > 1) {
+        orderPart = ` (${Array.from(item.orderNames).join(', ')})`;
+      }
+
+      lines.push(`${mark} *${item.name}*${qtyPart}${pricePart}${amtPart}${supPart}${orderPart}`);
+
+      if (item.notes && item.notes.size > 0) {
+        lines.push(`   💬 _Примечание: ${Array.from(item.notes).join('; ')}_`);
+      }
+    }
+  }
+
+  lines.push('');
+  lines.push('──────────────────────');
+  lines.push(`Всего позиций: ${totalItemsCount}`);
+  const curEntries = Object.entries(totalsByCurrency).filter(([, sum]) => sum > 0);
+  if (curEntries.length > 0) {
+    const budgetStr = curEntries.map(([c, sum]) => `~${fmtAmount.format(sum)} ${c}`).join(' + ');
+    lines.push(`Примерный бюджет: ${budgetStr}`);
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Диалог формирования списка закупок
+ */
+function _openPurchaseListDialog(selectedOrders, fullData, pageContainer) {
+  try {
+    const {
+      baseCurrency,
+      settings,
+      categoryKeys,
+      groupsByType,
+      allItems,
+      allSuppliers
+    } = buildPurchaseListData(selectedOrders, fullData);
+
+    const totalCount = allItems.length;
+
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+
+    const dialog = document.createElement('div');
+    dialog.className = 'modal-dialog modal-wide purchase-modal';
+
+    // Крестик закрытия
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'modal-close';
+    closeBtn.textContent = '×';
+    closeBtn.setAttribute('aria-label', 'Закрыть');
+    closeBtn.addEventListener('click', () => _closeModal(overlay));
+    dialog.appendChild(closeBtn);
+
+    // Заголовок
+    const title = document.createElement('h3');
+    title.className = 'modal-title';
+    title.textContent = '🛒 Список закупок';
+    dialog.appendChild(title);
+
+    const orderNamesList = selectedOrders.map(o => String(o.name ?? '').trim() || 'Заказ').join(', ');
+    const subTitle = document.createElement('div');
+    subTitle.className = 'purchase-modal-sub text-secondary font-xs mb-12';
+    subTitle.textContent = `Заказы (${selectedOrders.length}): ${orderNamesList}`;
+    dialog.appendChild(subTitle);
+
+    // Если позиций нет
+    if (totalCount === 0) {
+      const emptyMsg = document.createElement('p');
+      emptyMsg.className = 'placeholder-text my-24';
+      emptyMsg.textContent = 'В выбранных заказах нет плановых позиций (материалов, услуг или накладных расходов).';
+      dialog.appendChild(emptyMsg);
+
+      const closeBottomBtn = document.createElement('button');
+      closeBottomBtn.type = 'button';
+      closeBottomBtn.className = 'btn btn-secondary w-full mt-16';
+      closeBottomBtn.textContent = 'Закрыть';
+      closeBottomBtn.addEventListener('click', () => _closeModal(overlay));
+      dialog.appendChild(closeBottomBtn);
+
+      overlay.appendChild(dialog);
+      overlay.addEventListener('click', e => { if (e.target === overlay) _closeModal(overlay); });
+      document.body.appendChild(overlay);
+      overlay.offsetHeight;
+      overlay.classList.add('visible');
+      return;
+    }
+
+    // Фильтр: Все / Только остаток + Магазин/партнёр
+    let showOnlyRemaining = false;
+    let selectedSupplier = 'all';
+
+    const filterWrap = document.createElement('div');
+    filterWrap.className = 'purchase-filters flex-row gap-8 mb-12';
+
+    const chipAll = document.createElement('button');
+    chipAll.type = 'button';
+    chipAll.className = 'chip active';
+    chipAll.textContent = `Все (${totalCount})`;
+
+    const remainingCount = allItems.filter(i => (i.hasQty ? i.totalRemainQty > 0 : i.totalRemainAmt > 0)).length;
+    const chipRemain = document.createElement('button');
+    chipRemain.type = 'button';
+    chipRemain.className = 'chip';
+    chipRemain.textContent = `К закупке (${remainingCount})`;
+
+    chipAll.addEventListener('click', () => {
+      showOnlyRemaining = false;
+      chipAll.classList.add('active');
+      chipRemain.classList.remove('active');
+      _renderItems();
+    });
+
+    chipRemain.addEventListener('click', () => {
+      showOnlyRemaining = true;
+      chipRemain.classList.add('active');
+      chipAll.classList.remove('active');
+      _renderItems();
+    });
+
+    filterWrap.appendChild(chipAll);
+    filterWrap.appendChild(chipRemain);
+
+    if (allSuppliers.length > 0) {
+      const supSelect = document.createElement('select');
+      supSelect.className = 'purchase-supplier-select';
+      supSelect.setAttribute('aria-label', 'Фильтр по магазину или партнёру');
+
+      const optAll = document.createElement('option');
+      optAll.value = 'all';
+      optAll.textContent = 'Все магазины';
+      supSelect.appendChild(optAll);
+
+      for (const sName of allSuppliers) {
+        const opt = document.createElement('option');
+        opt.value = sName;
+        opt.textContent = `🏪 ${sName}`;
+        supSelect.appendChild(opt);
+      }
+
+      if (allItems.some(i => i.suppliers.size === 0)) {
+        const optNone = document.createElement('option');
+        optNone.value = '__none__';
+        optNone.textContent = 'Без магазина';
+        supSelect.appendChild(optNone);
+      }
+
+      supSelect.addEventListener('change', () => {
+        selectedSupplier = supSelect.value;
+        _renderItems();
+      });
+      filterWrap.appendChild(supSelect);
+    }
+
+    dialog.appendChild(filterWrap);
+
+    // Контейнер списка позиций
+    const itemsContainer = document.createElement('div');
+    itemsContainer.className = 'purchase-items-container';
+    dialog.appendChild(itemsContainer);
+
+    // Итог и кнопка копирования для WhatsApp
+    const footer = document.createElement('div');
+    footer.className = 'purchase-modal-footer mt-16';
+
+    const totalSummary = document.createElement('div');
+    totalSummary.className = 'purchase-total-row flex-between align-center mb-12';
+    footer.appendChild(totalSummary);
+
+    function _getFilteredGroups() {
+      const filteredGroups = {};
+      const visibleItems = [];
+
+      for (const catKey of categoryKeys) {
+        let catItems = groupsByType[catKey] || [];
+        if (showOnlyRemaining) {
+          catItems = catItems.filter(i => (i.hasQty ? i.totalRemainQty > 0 : i.totalRemainAmt > 0));
+        }
+        if (selectedSupplier === '__none__') {
+          catItems = catItems.filter(i => i.suppliers.size === 0);
+        } else if (selectedSupplier !== 'all') {
+          catItems = catItems.filter(i => i.suppliers.has(selectedSupplier));
+        }
+        filteredGroups[catKey] = catItems;
+        visibleItems.push(...catItems);
+      }
+
+      return { filteredGroups, visibleItems };
+    }
+
+    function _updateFooterTotal(visibleItems) {
+      const totalsByCur = {};
+      for (const i of visibleItems) {
+        if (i.totalRemainAmt > 0) {
+          totalsByCur[i.currency] = (totalsByCur[i.currency] || 0) + i.totalRemainAmt;
+        }
+      }
+      const entries = Object.entries(totalsByCur);
+      const sumText = entries.length > 0
+        ? entries.map(([c, sum]) => `${fmtAmount.format(sum)} ${c}`).join(' + ')
+        : `0,00 ${baseCurrency}`;
+
+      totalSummary.innerHTML = '';
+      const lbl = document.createElement('span');
+      lbl.className = 'font-bold';
+      lbl.textContent = 'Всего к закупке:';
+      const val = document.createElement('span');
+      val.className = 'font-bold amount';
+      val.textContent = sumText;
+      totalSummary.appendChild(lbl);
+      totalSummary.appendChild(val);
+    }
+
+    function _renderItems() {
+      itemsContainer.innerHTML = '';
+      const { filteredGroups, visibleItems } = _getFilteredGroups();
+      _updateFooterTotal(visibleItems);
+
+      if (visibleItems.length === 0) {
+        const emptyFiltered = document.createElement('p');
+        emptyFiltered.className = 'placeholder-text my-24';
+        emptyFiltered.textContent = 'По выбранным фильтрам позиций нет.';
+        itemsContainer.appendChild(emptyFiltered);
+        return;
+      }
+
+      for (const catKey of categoryKeys) {
+        const catItems = filteredGroups[catKey];
+        if (!catItems || catItems.length === 0) continue;
+
+        const catHeader = document.createElement('div');
+        catHeader.className = 'purchase-cat-header';
+        catHeader.textContent = `${getOrderLineTypeName(catKey, settings)} (${catItems.length})`;
+        itemsContainer.appendChild(catHeader);
+
+        for (const item of catItems) {
+          const row = document.createElement('div');
+          row.className = 'purchase-item-row' + (item.checked ? ' is-done' : '');
+
+          // Чекбокс отметки (куплено)
+          const check = document.createElement('div');
+          check.className = 'purchase-item-check' + (item.checked ? ' checked' : '');
+          check.textContent = item.checked ? '✓' : '';
+          row.appendChild(check);
+
+          // Инфо
+          const body = document.createElement('div');
+          body.className = 'purchase-item-body';
+
+          const nameLine = document.createElement('div');
+          nameLine.className = 'purchase-item-name';
+          nameLine.textContent = item.name;
+
+          if (item.suppliers && item.suppliers.size > 0) {
+            const supBadge = document.createElement('span');
+            supBadge.className = 'purchase-supplier-badge';
+            supBadge.textContent = `🏪 ${Array.from(item.suppliers).join(', ')}`;
+            nameLine.appendChild(supBadge);
+          }
+
+          if (selectedOrders.length > 1) {
+            const ordBadge = document.createElement('span');
+            ordBadge.className = 'purchase-order-badge';
+            ordBadge.textContent = Array.from(item.orderNames).join(', ');
+            nameLine.appendChild(ordBadge);
+          }
+          body.appendChild(nameLine);
+
+          // Количество, цена и сумма
+          const metaLine = document.createElement('div');
+          metaLine.className = 'purchase-item-meta';
+
+          let qtyStr = '';
+          if (item.hasQty) {
+            if (item.totalRemainQty !== item.totalPlanQty && item.totalPlanQty > 0) {
+              qtyStr = `${item.totalRemainQty} из ${item.totalPlanQty} ${item.unit || 'шт'}`;
+            } else {
+              qtyStr = `${item.totalRemainQty || item.totalPlanQty} ${item.unit || 'шт'}`;
+            }
+          }
+
+          let priceStr = '';
+          const upArr = item.unitPrices ? Array.from(item.unitPrices).sort((a, b) => a - b) : [];
+          if (upArr.length === 1) {
+            priceStr = `по ${fmtAmount.format(upArr[0])} ${item.currency}`;
+          } else if (upArr.length > 1) {
+            priceStr = `по ${fmtAmount.format(upArr[0])}..${fmtAmount.format(upArr[upArr.length - 1])} ${item.currency}`;
+          }
+
+          const amtStr = item.totalRemainAmt > 0
+            ? `~${fmtAmount.format(item.totalRemainAmt)} ${item.currency}`
+            : 'Куплено';
+
+          const metaParts = [];
+          if (qtyStr) metaParts.push(qtyStr);
+          if (priceStr) metaParts.push(priceStr);
+          metaParts.push(amtStr);
+          metaLine.textContent = metaParts.join(' · ');
+          body.appendChild(metaLine);
+
+          // Примечание
+          if (item.notes && item.notes.size > 0) {
+            const noteLine = document.createElement('div');
+            noteLine.className = 'purchase-item-note';
+            noteLine.textContent = `💬 ${Array.from(item.notes).join('; ')}`;
+            body.appendChild(noteLine);
+          }
+
+          row.appendChild(body);
+
+          // Клик по строке переключает чекбокс (куплено)
+          row.addEventListener('click', () => {
+            item.checked = !item.checked;
+            _renderItems();
+          });
+
+          itemsContainer.appendChild(row);
+        }
+      }
+    }
+
+    _renderItems();
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'btn btn-primary w-full purchase-copy-btn';
+    copyBtn.textContent = '📋 Скопировать список (WhatsApp)';
+    copyBtn.addEventListener('click', async () => {
+      const { filteredGroups } = _getFilteredGroups();
+      const text = formatPurchaseWhatsAppText(selectedOrders, categoryKeys, filteredGroups, settings, selectedSupplier);
+      const ok = await _copyToClipboard(text);
+      if (ok) {
+        showToast('Список скопирован для WhatsApp!');
+      } else {
+        showToast('Не удалось скопировать в буфер');
+      }
+    });
+    footer.appendChild(copyBtn);
+
+    dialog.appendChild(footer);
 
     overlay.appendChild(dialog);
-    overlay.addEventListener('click', e => { if (e.target === overlay) _closeModal(overlay); });
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) _closeModal(overlay);
+    });
+
     document.body.appendChild(overlay);
     overlay.offsetHeight;
     overlay.classList.add('visible');
-    return;
+  } catch (err) {
+    console.error('Ошибка формирования списка закупок:', err);
+    showToast('Ошибка формирования списка закупок');
   }
-
-  // Фильтр: Все / Только остаток
-  let showOnlyRemaining = false;
-
-  const filterWrap = document.createElement('div');
-  filterWrap.className = 'purchase-filters flex-row gap-8 mb-12';
-
-  const chipAll = document.createElement('button');
-  chipAll.type = 'button';
-  chipAll.className = 'chip active';
-  chipAll.textContent = `Все (${totalCount})`;
-
-  const remainingCount = allItems.filter(i => (i.hasQty ? i.totalRemainQty > 0 : i.totalRemainAmt > 0)).length;
-  const chipRemain = document.createElement('button');
-  chipRemain.type = 'button';
-  chipRemain.className = 'chip';
-  chipRemain.textContent = `К закупке (${remainingCount})`;
-
-  chipAll.addEventListener('click', () => {
-    showOnlyRemaining = false;
-    chipAll.classList.add('active');
-    chipRemain.classList.remove('active');
-    _renderItems();
-  });
-
-  chipRemain.addEventListener('click', () => {
-    showOnlyRemaining = true;
-    chipRemain.classList.add('active');
-    chipAll.classList.remove('active');
-    _renderItems();
-  });
-
-  filterWrap.appendChild(chipAll);
-  filterWrap.appendChild(chipRemain);
-  dialog.appendChild(filterWrap);
-
-  // Контейнер списка позиций
-  const itemsContainer = document.createElement('div');
-  itemsContainer.className = 'purchase-items-container';
-  dialog.appendChild(itemsContainer);
-
-  function _renderItems() {
-    itemsContainer.innerHTML = '';
-
-    for (const catKey of CATEGORY_KEYS) {
-      let catItems = groupsByType[catKey];
-      if (showOnlyRemaining) {
-        catItems = catItems.filter(i => (i.hasQty ? i.totalRemainQty > 0 : i.totalRemainAmt > 0));
-      }
-      if (catItems.length === 0) continue;
-
-      const catHeader = document.createElement('div');
-      catHeader.className = 'purchase-cat-header';
-      catHeader.textContent = `${TYPE_NAMES[catKey] || catKey} (${catItems.length})`;
-      itemsContainer.appendChild(catHeader);
-
-      for (const item of catItems) {
-        const row = document.createElement('div');
-        row.className = 'purchase-item-row' + (item.checked ? ' is-done' : '');
-
-        // Чекбокс отметки (куплено)
-        const check = document.createElement('div');
-        check.className = 'purchase-item-check' + (item.checked ? ' checked' : '');
-        check.innerHTML = item.checked ? '✓' : '';
-        row.appendChild(check);
-
-        // Инфо
-        const body = document.createElement('div');
-        body.className = 'purchase-item-body';
-
-        const nameLine = document.createElement('div');
-        nameLine.className = 'purchase-item-name';
-        nameLine.textContent = item.name;
-
-        if (selectedOrders.length > 1) {
-          const ordBadge = document.createElement('span');
-          ordBadge.className = 'purchase-order-badge';
-          ordBadge.textContent = Array.from(item.orderNames).join(', ');
-          nameLine.appendChild(ordBadge);
-        }
-        body.appendChild(nameLine);
-
-        // Количество, цена и сумма
-        const metaLine = document.createElement('div');
-        metaLine.className = 'purchase-item-meta';
-
-        let qtyStr = '';
-        if (item.hasQty) {
-          if (item.totalRemainQty !== item.totalPlanQty && item.totalPlanQty > 0) {
-            qtyStr = `${item.totalRemainQty} из ${item.totalPlanQty} ${item.unit || 'шт'}`;
-          } else {
-            qtyStr = `${item.totalRemainQty || item.totalPlanQty} ${item.unit || 'шт'}`;
-          }
-        }
-
-        let priceStr = '';
-        const upArr = item.unitPrices ? Array.from(item.unitPrices) : [];
-        if (upArr.length === 1) {
-          priceStr = `по ${fmtAmount.format(upArr[0])} ${item.currency}`;
-        } else if (upArr.length > 1) {
-          priceStr = `по ${fmtAmount.format(upArr[0])}..${fmtAmount.format(upArr[upArr.length - 1])} ${item.currency}`;
-        }
-
-        const amtStr = item.totalRemainAmt > 0
-          ? `~${fmtAmount.format(item.totalRemainAmt)} ${item.currency}`
-          : 'Куплено';
-
-        const metaParts = [];
-        if (qtyStr) metaParts.push(qtyStr);
-        if (priceStr) metaParts.push(priceStr);
-        metaParts.push(amtStr);
-        metaLine.textContent = metaParts.join(' · ');
-        body.appendChild(metaLine);
-
-        // Примечание
-        if (item.notes && item.notes.size > 0) {
-          const noteLine = document.createElement('div');
-          noteLine.className = 'purchase-item-note';
-          noteLine.innerHTML = `💬 <em>${Array.from(item.notes).join('; ')}</em>`;
-          body.appendChild(noteLine);
-        }
-
-        row.appendChild(body);
-
-        // Клик по строке переключает чекбокс (куплено)
-        row.addEventListener('click', () => {
-          item.checked = !item.checked;
-          _renderItems();
-        });
-
-        itemsContainer.appendChild(row);
-      }
-    }
-  }
-
-  _renderItems();
-
-  // Итог и кнопка копирования для WhatsApp
-  const footer = document.createElement('div');
-  footer.className = 'purchase-modal-footer mt-16';
-
-  const totalRemainSum = allItems.reduce((acc, i) => acc + (i.totalRemainAmt || 0), 0);
-  const curSymbol = allItems[0] ? allItems[0].currency : baseCurrency;
-
-  const totalSummary = document.createElement('div');
-  totalSummary.className = 'purchase-total-row flex-between align-center mb-12';
-  totalSummary.innerHTML = `
-    <span class="font-bold">Всего к закупке:</span>
-    <span class="font-bold amount">${fmtAmount.format(totalRemainSum)} ${curSymbol}</span>
-  `;
-  footer.appendChild(totalSummary);
-
-  const copyBtn = document.createElement('button');
-  copyBtn.type = 'button';
-  copyBtn.className = 'btn btn-primary w-full purchase-copy-btn';
-  copyBtn.textContent = '📋 Скопировать список (WhatsApp)';
-  copyBtn.addEventListener('click', async () => {
-    const text = _buildWhatsAppText(selectedOrders, groupsByType, totalRemainSum, curSymbol);
-    const ok = await _copyToClipboard(text);
-    if (ok) {
-      showToast('Список скопирован для WhatsApp!');
-    } else {
-      showToast('Не удалось скопировать в буфер');
-    }
-  });
-  footer.appendChild(copyBtn);
-
-  dialog.appendChild(footer);
-
-  overlay.appendChild(dialog);
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) _closeModal(overlay);
-  });
-
-  document.body.appendChild(overlay);
-  overlay.offsetHeight;
-  overlay.classList.add('visible');
 }
 
 // ============================================================

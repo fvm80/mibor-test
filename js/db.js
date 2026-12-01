@@ -243,3 +243,107 @@ export async function getActiveData() {
     settings
   };
 }
+
+/**
+ * Стандартные типы позиций плана заказа
+ */
+export const DEFAULT_ORDER_LINE_TYPES = [
+  { key: 'material', name: 'Материалы' },
+  { key: 'service', name: 'Услуги подрядчиков' },
+  { key: 'overhead', name: 'Накладные расходы' },
+  { key: 'labor_own', name: 'Моя работа (не деньги)' },
+  { key: 'other', name: 'Прочее' }
+];
+
+/**
+ * Получить список типов позиций плана заказа из settings
+ * @param {Array} settings
+ * @returns {Array<{key: string, name: string}>}
+ */
+export function getOrderLineTypes(settings = []) {
+  const row = Array.isArray(settings) ? settings.find(s => s.key === 'order_line_types') : null;
+  if (!row || !row.value) {
+    return DEFAULT_ORDER_LINE_TYPES.map(t => ({ ...t }));
+  }
+
+  try {
+    const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value;
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return DEFAULT_ORDER_LINE_TYPES.map(t => ({ ...t }));
+    }
+
+    const result = [];
+    const seen = new Set();
+    for (const item of parsed) {
+      let key = '';
+      let name = '';
+      if (typeof item === 'string') {
+        key = item.trim();
+        name = key;
+      } else if (item && typeof item === 'object') {
+        key = String(item.key ?? item.name ?? '').trim();
+        name = String(item.name ?? item.key ?? '').trim();
+      }
+      if (!key || !name || seen.has(key)) continue;
+      seen.add(key);
+      result.push({ key, name });
+    }
+
+    if (result.length === 0) {
+      return DEFAULT_ORDER_LINE_TYPES.map(t => ({ ...t }));
+    }
+    return result;
+  } catch {
+    return DEFAULT_ORDER_LINE_TYPES.map(t => ({ ...t }));
+  }
+}
+
+/**
+ * Получить отображаемое название типа позиции плана
+ * @param {string} typeKey
+ * @param {Array} settings
+ * @returns {string}
+ */
+export function getOrderLineTypeName(typeKey, settings = []) {
+  const key = String(typeKey || 'other').trim();
+  const types = getOrderLineTypes(settings);
+  const found = types.find(t => t.key === key);
+  if (found) return found.name;
+  const def = DEFAULT_ORDER_LINE_TYPES.find(t => t.key === key);
+  return def ? def.name : key;
+}
+
+/**
+ * Получить список магазинов и партнёров из settings
+ * @param {Array} settings
+ * @returns {Array<{id: string, name: string, phone: string, note: string}>}
+ */
+export function getSuppliers(settings = []) {
+  const row = Array.isArray(settings) ? settings.find(s => s.key === 'suppliers') : null;
+  if (!row || !row.value) return [];
+
+  try {
+    const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value;
+    if (!Array.isArray(parsed)) return [];
+
+    const result = [];
+    for (const item of parsed) {
+      if (typeof item === 'string') {
+        const name = item.trim();
+        if (name) result.push({ id: name, name, phone: '', note: '' });
+      } else if (item && typeof item === 'object') {
+        const name = String(item.name ?? '').trim();
+        if (!name) continue;
+        result.push({
+          id: String(item.id || name),
+          name,
+          phone: String(item.phone ?? '').trim(),
+          note: String(item.note ?? '').trim()
+        });
+      }
+    }
+    return result.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  } catch {
+    return [];
+  }
+}

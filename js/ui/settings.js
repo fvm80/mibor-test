@@ -1,7 +1,7 @@
 // settings.js — Настройки (#/settings)
-// Подключение, валюты, категории, о приложении
+// Подключение, валюты, категории, позиции плана, магазины и партнёры, о приложении
 
-import { getMeta, setMeta, put, getActiveData, addToOutbox } from '../db.js';
+import { getMeta, setMeta, put, getActiveData, addToOutbox, getOrderLineTypes, getSuppliers, DEFAULT_ORDER_LINE_TYPES } from '../db.js';
 import { ping, init, sync, scheduleSyncAfterChange } from '../sync.js';
 import { showToast } from './toast.js';
 import { formatDateTime } from '../dates.js';
@@ -35,6 +35,12 @@ export async function renderSettings(container, renderId) {
 
   // === Категории ===
   fragment.appendChild(_sectionCategories(settings, container));
+
+  // === Позиции плана заказа ===
+  fragment.appendChild(_sectionOrderLineTypes(settings, data, container));
+
+  // === Магазины и партнёры ===
+  fragment.appendChild(_sectionSuppliers(settings, container));
 
   // === О приложении ===
   const aboutSection = await _sectionAbout();
@@ -300,6 +306,352 @@ function _categoryList(settings, settingKey, pageContainer) {
 
   wrapper.appendChild(addRow);
   return wrapper;
+}
+
+// ============================================================
+//  ПОЗИЦИИ ПЛАНА ЗАКАЗА
+// ============================================================
+
+function _sectionOrderLineTypes(settings, data, pageContainer) {
+  const section = _createSection('Позиции плана заказа');
+  const types = getOrderLineTypes(settings);
+
+  const info = document.createElement('div');
+  info.className = 'setting-info';
+  info.textContent = 'Нажмите на позицию для переименования или удаления. Тип «Моя работа» не считается денежным расходом.';
+  section.appendChild(info);
+
+  const list = document.createElement('div');
+  list.className = 'chips-list';
+
+  for (const t of types) {
+    const chip = document.createElement('span');
+    chip.className = 'chip chip-editable';
+    chip.textContent = t.name;
+
+    chip.addEventListener('click', () => {
+      _openEditOrderLineTypeDialog(t, types, settings, data, pageContainer);
+    });
+
+    list.appendChild(chip);
+  }
+  section.appendChild(list);
+
+  // Добавить новую позицию плана
+  const addRow = document.createElement('div');
+  addRow.className = 'add-row';
+
+  const addInput = document.createElement('input');
+  addInput.type = 'text';
+  addInput.placeholder = 'Например: Транспортные расходы';
+  addRow.appendChild(addInput);
+
+  addRow.appendChild(_btn('Добавить', 'btn-secondary', async () => {
+    const name = addInput.value.trim();
+    if (!name) {
+      showToast('Введите название');
+      return;
+    }
+    if (types.some(t => t.name.toLowerCase() === name.toLowerCase())) {
+      showToast('Такой тип уже существует');
+      return;
+    }
+
+    // Используем понятное имя как ключ (если не конфликтует со стандартным ключом)
+    let key = name;
+    const isReservedKey = DEFAULT_ORDER_LINE_TYPES.some(d => d.key === key) || types.some(t => t.key === key);
+    if (isReservedKey) {
+      key = `custom_${Date.now().toString(36)}`;
+    }
+
+    const updated = [...types, { key, name }];
+    await _saveSetting(settings, 'order_line_types', JSON.stringify(updated));
+    showToast(`«${name}» добавлена`);
+    if (getCurrentHash() === '#/settings') renderSettings(pageContainer);
+  }));
+
+  section.appendChild(addRow);
+  return section;
+}
+
+function _openEditOrderLineTypeDialog(typeItem, allTypes, settings, data, pageContainer) {
+  const isSystemLabor = typeItem.key === 'labor_own';
+
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+
+  const dialog = document.createElement('div');
+  dialog.className = 'modal-dialog';
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'modal-close';
+  closeBtn.textContent = '×';
+  closeBtn.setAttribute('aria-label', 'Закрыть');
+  closeBtn.addEventListener('click', () => _closeModal(overlay));
+  dialog.appendChild(closeBtn);
+
+  const title = document.createElement('h3');
+  title.className = 'modal-title';
+  title.textContent = 'Позиция плана заказа';
+  dialog.appendChild(title);
+
+  const form = document.createElement('form');
+  form.addEventListener('submit', e => e.preventDefault());
+
+  const nameGroup = _field('Название', 'text', 'type-name', {
+    value: typeItem.name,
+    required: true
+  });
+  form.appendChild(nameGroup);
+  dialog.appendChild(form);
+
+  const btnGroup = document.createElement('div');
+  btnGroup.className = 'modal-buttons flex-col gap-8';
+
+  const saveBtn = _btn('Сохранить', 'btn-primary', async () => {
+    const newName = form.querySelector('[name="type-name"]').value.trim();
+    if (!newName) {
+      showToast('Введите название');
+      return;
+    }
+    if (allTypes.some(t => t.key !== typeItem.key && t.name.toLowerCase() === newName.toLowerCase())) {
+      showToast('Такое название уже используется');
+      return;
+    }
+
+    const updated = allTypes.map(t => t.key === typeItem.key ? { ...t, name: newName } : t);
+    await _saveSetting(settings, 'order_line_types', JSON.stringify(updated));
+    showToast('Позиции плана обновлены');
+    _closeModal(overlay);
+    if (getCurrentHash() === '#/settings') renderSettings(pageContainer);
+  });
+  btnGroup.appendChild(saveBtn);
+
+  if (!isSystemLabor) {
+    const delBtn = _btn('Удалить', 'btn-danger', async () => {
+      const usedCount = (data.order_lines || []).filter(l => l.type === typeItem.key).length;
+      const msg = usedCount > 0
+        ? `Удалить «${typeItem.name}» из списка выбора?\n(В заказах уже есть ${usedCount} поз. с этим типом — они останутся на месте)`
+        : `Удалить позицию плана «${typeItem.name}»?`;
+      if (!confirm(msg)) return;
+
+      const updated = allTypes.filter(t => t.key !== typeItem.key);
+      if (updated.length === 0) {
+        showToast('Нельзя удалить последний тип');
+        return;
+      }
+      await _saveSetting(settings, 'order_line_types', JSON.stringify(updated));
+      showToast(`«${typeItem.name}» удалена`);
+      _closeModal(overlay);
+      if (getCurrentHash() === '#/settings') renderSettings(pageContainer);
+    });
+    btnGroup.appendChild(delBtn);
+  } else {
+    const sysNote = document.createElement('div');
+    sysNote.className = 'setting-info text-center';
+    sysNote.textContent = 'Системный тип: можно переименовать, но нельзя удалить.';
+    btnGroup.appendChild(sysNote);
+  }
+
+  dialog.appendChild(btnGroup);
+  overlay.appendChild(dialog);
+  overlay.addEventListener('click', e => { if (e.target === overlay) _closeModal(overlay); });
+  document.body.appendChild(overlay);
+  overlay.offsetHeight;
+  overlay.classList.add('visible');
+}
+
+// ============================================================
+//  МАГАЗИНЫ И ПАРТНЁРЫ
+// ============================================================
+
+function _sectionSuppliers(settings, pageContainer) {
+  const section = _createSection('Магазины и партнёры');
+  const suppliers = getSuppliers(settings);
+
+  const info = document.createElement('div');
+  info.className = 'setting-info';
+  info.textContent = 'База магазинов и партнёров для выбора при добавлении материалов и услуг в заказ.';
+  section.appendChild(info);
+
+  const list = document.createElement('div');
+  list.className = 'settings-list';
+
+  if (suppliers.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'setting-info';
+    empty.textContent = 'Список пока пуст. Добавьте первый магазин или партнёра.';
+    list.appendChild(empty);
+  } else {
+    for (const sup of suppliers) {
+      const item = document.createElement('div');
+      item.className = 'settings-list-item supplier-list-item';
+
+      const textWrap = document.createElement('div');
+      textWrap.className = 'supplier-item-info';
+
+      const nameEl = document.createElement('div');
+      nameEl.className = 'supplier-item-name';
+      nameEl.textContent = sup.name;
+      textWrap.appendChild(nameEl);
+
+      const metaParts = [];
+      if (sup.phone) metaParts.push(sup.phone);
+      if (sup.note) metaParts.push(sup.note);
+      if (metaParts.length > 0) {
+        const subEl = document.createElement('div');
+        subEl.className = 'supplier-item-meta';
+        subEl.textContent = metaParts.join(' · ');
+        textWrap.appendChild(subEl);
+      }
+
+      item.appendChild(textWrap);
+
+      const actionsWrap = document.createElement('div');
+      actionsWrap.className = 'flex-row gap-4';
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'btn-icon';
+      editBtn.textContent = '✎';
+      editBtn.setAttribute('aria-label', `Редактировать ${sup.name}`);
+      editBtn.addEventListener('click', () => {
+        _openSupplierDialog(sup, suppliers, settings, pageContainer);
+      });
+      actionsWrap.appendChild(editBtn);
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn-icon';
+      delBtn.textContent = '✕';
+      delBtn.setAttribute('aria-label', `Удалить ${sup.name}`);
+      delBtn.addEventListener('click', async () => {
+        if (!confirm(`Удалить «${sup.name}» из справочника?`)) return;
+        const updated = suppliers.filter(s => s.id !== sup.id);
+        await _saveSetting(settings, 'suppliers', JSON.stringify(updated));
+        showToast(`«${sup.name}» удалён`);
+        if (getCurrentHash() === '#/settings') renderSettings(pageContainer);
+      });
+      actionsWrap.appendChild(delBtn);
+
+      item.appendChild(actionsWrap);
+      list.appendChild(item);
+    }
+  }
+
+  section.appendChild(list);
+
+  const addBtn = _btn('+ Добавить магазин / партнёра', 'btn-secondary w-full mt-8', () => {
+    _openSupplierDialog(null, suppliers, settings, pageContainer);
+  });
+  section.appendChild(addBtn);
+
+  return section;
+}
+
+function _openSupplierDialog(supplier, allSuppliers, settings, pageContainer) {
+  const isEdit = Boolean(supplier);
+
+  const overlay = document.createElement('div');
+  overlay.className = 'modal-overlay';
+
+  const dialog = document.createElement('div');
+  dialog.className = 'modal-dialog';
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'modal-close';
+  closeBtn.textContent = '×';
+  closeBtn.setAttribute('aria-label', 'Закрыть');
+  closeBtn.addEventListener('click', () => _closeModal(overlay));
+  dialog.appendChild(closeBtn);
+
+  const title = document.createElement('h3');
+  title.className = 'modal-title';
+  title.textContent = isEdit ? 'Редактировать магазин / партнёра' : 'Новый магазин / партнёр';
+  dialog.appendChild(title);
+
+  const form = document.createElement('form');
+  form.addEventListener('submit', e => e.preventDefault());
+
+  form.appendChild(_field('Название *', 'text', 'sup-name', {
+    value: isEdit ? supplier.name : '',
+    placeholder: 'Например: Эпицентр, Мастер ДСП'
+  }));
+  form.appendChild(_field('Телефон / контакт', 'tel', 'sup-phone', {
+    value: isEdit ? supplier.phone : '',
+    placeholder: 'Необязательно'
+  }));
+
+  const noteGroup = document.createElement('div');
+  noteGroup.className = 'form-group';
+  const noteLabel = document.createElement('label');
+  noteLabel.textContent = 'Примечание (адрес, скидка, профиль)';
+  noteGroup.appendChild(noteLabel);
+  const noteArea = document.createElement('textarea');
+  noteArea.name = 'sup-note';
+  noteArea.rows = 2;
+  noteArea.placeholder = 'Необязательно';
+  noteArea.value = isEdit ? (supplier.note || '') : '';
+  noteGroup.appendChild(noteArea);
+  form.appendChild(noteGroup);
+
+  dialog.appendChild(form);
+
+  const btnGroup = document.createElement('div');
+  btnGroup.className = 'modal-buttons';
+
+  const saveBtn = _btn(isEdit ? 'Сохранить' : 'Добавить', 'btn-primary w-full', async () => {
+    const name = form.querySelector('[name="sup-name"]').value.trim();
+    const phone = form.querySelector('[name="sup-phone"]').value.trim();
+    const note = form.querySelector('[name="sup-note"]').value.trim();
+
+    if (!name) {
+      showToast('Укажите название');
+      return;
+    }
+
+    const dup = allSuppliers.some(s =>
+      (!isEdit || s.id !== supplier.id) &&
+      s.name.toLowerCase() === name.toLowerCase()
+    );
+    if (dup) {
+      showToast('Такой магазин или партнёр уже есть');
+      return;
+    }
+
+    let updated;
+    if (isEdit) {
+      updated = allSuppliers.map(s =>
+        s.id === supplier.id ? { ...s, name, phone, note } : s
+      );
+    } else {
+      updated = [
+        ...allSuppliers,
+        { id: crypto.randomUUID(), name, phone, note }
+      ];
+    }
+
+    await _saveSetting(settings, 'suppliers', JSON.stringify(updated));
+    showToast(isEdit ? 'Данные обновлены' : `«${name}» добавлен`);
+    _closeModal(overlay);
+    if (getCurrentHash() === '#/settings') renderSettings(pageContainer);
+  });
+
+  btnGroup.appendChild(saveBtn);
+  dialog.appendChild(btnGroup);
+
+  overlay.appendChild(dialog);
+  overlay.addEventListener('click', e => { if (e.target === overlay) _closeModal(overlay); });
+  document.body.appendChild(overlay);
+  overlay.offsetHeight;
+  overlay.classList.add('visible');
+}
+
+function _closeModal(overlay) {
+  overlay.classList.remove('visible');
+  setTimeout(() => overlay.remove(), 300);
 }
 
 // ============================================================
