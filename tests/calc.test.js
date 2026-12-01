@@ -14,6 +14,8 @@ import {
 } from '../js/calc.js';
 import { runDateTests } from './dates.test.js';
 import { runRenderTests } from './render.test.js';
+import { getOrderLineTypes, getOrderLineTypeName, getSuppliers } from '../js/db.js';
+import { buildPurchaseListData, formatPurchaseWhatsAppText } from '../js/ui/orders.js';
 
 // === Мини-фреймворк тестирования ===
 
@@ -396,6 +398,79 @@ runDateTests(describe, it, assert);
 
 // Тесты защиты от гонок отрисовки
 runRenderTests(describe, it, assert);
+
+// Тесты типов позиций плана, поставщиков и списка закупок
+describe('Настройки позиций плана, магазины и список закупок', () => {
+  it('getOrderLineTypes возвращает стандартные типы при пустых настройках', () => {
+    const types = getOrderLineTypes([]);
+    assert.equal(types.length, 5);
+    assert.equal(types[0].key, 'material');
+    assert.equal(getOrderLineTypeName('material', []), 'Материалы');
+  });
+
+  it('getOrderLineTypes поддерживает кастомные типы и переименования', () => {
+    const settings = [{
+      key: 'order_line_types',
+      value: JSON.stringify([
+        { key: 'material', name: 'Материалы' },
+        { key: 'Транспортные расходы', name: 'Транспортные расходы' },
+        { key: 'labor_own', name: 'Моя работа' }
+      ])
+    }];
+    const types = getOrderLineTypes(settings);
+    assert.equal(types.length, 3);
+    assert.equal(getOrderLineTypeName('Транспортные расходы', settings), 'Транспортные расходы');
+  });
+
+  it('getSuppliers парсит и сортирует магазины и партнёров', () => {
+    const settings = [{
+      key: 'suppliers',
+      value: JSON.stringify([
+        { id: '2', name: 'Мастер ДСП', phone: '069111222', note: 'Распил' },
+        { id: '1', name: 'Билдинг Маркет', phone: '', note: '' }
+      ])
+    }];
+    const sups = getSuppliers(settings);
+    assert.equal(sups.length, 2);
+    assert.equal(sups[0].name, 'Билдинг Маркет');
+    assert.equal(sups[1].phone, '069111222');
+  });
+
+  it('buildPurchaseListData корректно обрабатывает строковый deleted="FALSE", числа и большое число позиций', () => {
+    const order = { id: 'o1', name: 'Большой заказ', currency: 'MDL', status: 'in_progress' };
+    const lines = [
+      { id: 'l1', order_id: 'o1', type: 'material', name: 100500, unit: 18, qty: '2,5', unit_price: '100', plan_amount: 250, currency: 'MDL', supplier: 'Эпицентр', note: 12345, deleted: 'FALSE' },
+      { id: 'l2', order_id: 'o1', type: 'Транспортные расходы', name: 'Доставка', unit: 'рейс', qty: 1, unit_price: 300, plan_amount: 300, currency: 'MDL', supplier: 'Перевозчик', note: '', deleted: false },
+      { id: 'l3', order_id: 'o1', type: 'labor_own', name: 'Сборка', plan_amount: 1000, currency: 'MDL', deleted: false },
+      { id: 'l4', order_id: 'o1', type: 'material', name: 'Удалённый товар', plan_amount: 500, currency: 'MDL', deleted: 'TRUE' }
+    ];
+    for (let i = 0; i < 40; i++) {
+      lines.push({
+        id: `bulk_${i}`, order_id: 'o1', type: 'material', name: `Деталь ${i}`,
+        qty: 2, unit: 'шт', unit_price: 10, plan_amount: 20, currency: 'MDL', deleted: false
+      });
+    }
+    const settings = [
+      { key: 'base_currency', value: 'MDL' },
+      { key: 'order_line_types', value: JSON.stringify([
+        { key: 'material', name: 'Материалы' },
+        { key: 'Транспортные расходы', name: 'Транспортные расходы' },
+        { key: 'labor_own', name: 'Моя работа' }
+      ]) }
+    ];
+
+    const res = buildPurchaseListData([order], { order_lines: lines, ops: [], rates: [], settings });
+    assert.equal(res.allItems.length, 42);
+    assert.isTrue(res.categoryKeys.includes('Транспортные расходы'));
+    assert.isTrue(res.allSuppliers.includes('Эпицентр'));
+
+    const text = formatPurchaseWhatsAppText([order], res.categoryKeys, res.groupsByType, settings);
+    assert.isTrue(text.includes('100500'));
+    assert.isTrue(text.includes('🏪 Эпицентр'));
+    assert.isTrue(text.includes('12345'));
+    assert.isTrue(text.includes('Транспортные расходы'));
+  });
+});
 
 // === Экспорт для запуска ===
 
