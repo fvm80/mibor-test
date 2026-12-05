@@ -4,7 +4,7 @@
 // ============================================================
 
 /** Версионированное имя кэша. Поднимите номер при обновлении. */
-const CACHE_NAME = 'CACHE_V17';
+const CACHE_NAME = 'CACHE_V18';
 
 /** Список ресурсов оболочки для предзагрузки */
 const SHELL_ASSETS = [
@@ -22,6 +22,7 @@ const SHELL_ASSETS = [
   './js/ui/ops.js',
   './js/ui/orders.js',
   './js/ui/debts.js',
+  './js/ui/needs.js',
   './js/ui/form.js',
   './js/ui/settings.js',
   './js/ui/toast.js',

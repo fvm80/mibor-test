@@ -8,6 +8,7 @@ import { renderHome } from './ui/home.js';
 import { renderOps } from './ui/ops.js';
 import { renderDebts } from './ui/debts.js';
 import { renderOrders, renderOrderCard } from './ui/orders.js';
+import { renderNeeds } from './ui/needs.js';
 import { openForm, closeForm } from './ui/form.js';
 import { renderSettings } from './ui/settings.js';
 import { showToast } from './ui/toast.js';
@@ -127,6 +128,7 @@ async function initApp() {
       if (hash === '#/home') renderHome(clearContent(), renderId);
       if (hash === '#/ops') renderOps(clearContent(), renderId);
       if (hash === '#/debts') renderDebts(clearContent(), renderId);
+      if (hash === '#/needs') renderNeeds(clearContent(), renderId);
       if (hash === '#/orders') renderOrders(clearContent(), renderId);
       if (hash.startsWith('#/orders/')) {
         const orderId = hash.slice('#/orders/'.length);
@@ -209,6 +211,12 @@ function registerRoutes() {
     setTitle('Долги');
     setActiveTab('#/debts');
     renderDebts(clearContent(), renderId);
+  });
+
+  onRoute('#/needs', (params, renderId) => {
+    setTitle('Надо купить');
+    setActiveTab('#/needs');
+    renderNeeds(clearContent(), renderId);
   });
 
   onRoute('#/settings', (params, renderId) => {

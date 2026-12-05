@@ -1,7 +1,7 @@
 // settings.js — Настройки (#/settings)
 // Подключение, валюты, категории, позиции плана, магазины и партнёры, о приложении
 
-import { getMeta, setMeta, put, getActiveData, addToOutbox, getOrderLineTypes, getSuppliers, DEFAULT_ORDER_LINE_TYPES } from '../db.js';
+import { getMeta, setMeta, put, getActiveData, addToOutbox, getOrderLineTypes, getSuppliers, DEFAULT_ORDER_LINE_TYPES, DEFAULT_NEED_CATEGORIES } from '../db.js';
 import { ping, init, sync, scheduleSyncAfterChange } from '../sync.js';
 import { showToast } from './toast.js';
 import { formatDateTime } from '../dates.js';
@@ -241,11 +241,17 @@ function _sectionCategories(settings, pageContainer) {
   section.appendChild(expenseTitle);
   section.appendChild(_categoryList(settings, 'categories_expense', pageContainer));
 
+  // Надо купить (мастерская)
+  const needsTitle = document.createElement('h4');
+  needsTitle.textContent = 'Надо купить (мастерская)';
+  section.appendChild(needsTitle);
+  section.appendChild(_categoryList(settings, 'need_categories', pageContainer, DEFAULT_NEED_CATEGORIES));
+
   return section;
 }
 
-function _categoryList(settings, settingKey, pageContainer) {
-  const categories = _svJSON(settings, settingKey, []);
+function _categoryList(settings, settingKey, pageContainer, fallback = []) {
+  const categories = _svJSON(settings, settingKey, fallback);
   const wrapper = document.createElement('div');
 
   const list = document.createElement('div');

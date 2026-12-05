@@ -89,7 +89,7 @@ export async function sync() {
 
     // Сохраняем полученные данные
     if (result.data) {
-      const stores = ['ops', 'orders', 'order_lines', 'debts', 'rates', 'settings'];
+      const stores = ['ops', 'orders', 'order_lines', 'debts', 'needs', 'rates', 'settings'];
       for (const store of stores) {
         if (result.data[store] && result.data[store].length > 0) {
           await putAll(store, result.data[store]);

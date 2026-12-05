@@ -2,7 +2,7 @@
 // Все данные хранятся локально для офлайн-работы
 
 const DB_NAME = 'uchet';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 // Хранилища БД
 const STORES = {
@@ -10,6 +10,7 @@ const STORES = {
   orders: 'id',
   order_lines: 'id',
   debts: 'id',
+  needs: 'id',
   settings: 'key',
   rates: 'currency',
   meta: 'key',
@@ -225,11 +226,12 @@ function filterActive(items) {
  * @returns {Promise<Object>}
  */
 export async function getActiveData() {
-  const [ops, orders, order_lines, debts, rates, settings] = await Promise.all([
+  const [ops, orders, order_lines, debts, needs, rates, settings] = await Promise.all([
     getAll('ops'),
     getAll('orders'),
     getAll('order_lines'),
     getAll('debts'),
+    getAll('needs'),
     getAll('rates'),
     getAll('settings')
   ]);
@@ -239,6 +241,7 @@ export async function getActiveData() {
     orders: filterActive(orders),
     order_lines: filterActive(order_lines),
     debts: filterActive(debts),
+    needs: filterActive(needs),
     rates,
     settings
   };
@@ -345,5 +348,45 @@ export function getSuppliers(settings = []) {
     return result.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   } catch {
     return [];
+  }
+}
+
+/**
+ * Стандартные категории списка «Надо купить» для мастерской
+ */
+export const DEFAULT_NEED_CATEGORIES = [
+  'Инструмент',
+  'Расходники',
+  'Электрика',
+  'Сантехника',
+  'Еда',
+  'Хозтовары',
+  'Прочее'
+];
+
+/**
+ * Получить категории списка «Надо купить» из settings
+ * @param {Array} settings
+ * @returns {Array<string>}
+ */
+export function getNeedCategories(settings = []) {
+  const row = Array.isArray(settings) ? settings.find(s => s.key === 'need_categories') : null;
+  if (!row || !row.value) return [...DEFAULT_NEED_CATEGORIES];
+
+  try {
+    const parsed = typeof row.value === 'string' ? JSON.parse(row.value) : row.value;
+    if (!Array.isArray(parsed) || parsed.length === 0) return [...DEFAULT_NEED_CATEGORIES];
+
+    const result = [];
+    const seen = new Set();
+    for (const item of parsed) {
+      const name = String(item ?? '').trim();
+      if (!name || seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+      result.push(name);
+    }
+    return result.length > 0 ? result : [...DEFAULT_NEED_CATEGORIES];
+  } catch {
+    return [...DEFAULT_NEED_CATEGORIES];
   }
 }

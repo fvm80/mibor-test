@@ -172,10 +172,14 @@ export async function openForm(type = 'income', presets = {}) {
   emptyOpt.textContent = '— не выбрана —';
   catSelect.appendChild(emptyOpt);
 
+  const presetCat = String(presets.category || '').trim().toLowerCase();
   for (const cat of categories) {
     const opt = document.createElement('option');
     opt.value = cat;
     opt.textContent = cat;
+    if (presetCat && cat.toLowerCase() === presetCat) {
+      opt.selected = true;
+    }
     catSelect.appendChild(opt);
   }
   catGroup.appendChild(catSelect);
@@ -273,6 +277,7 @@ export async function openForm(type = 'income', presets = {}) {
   noteArea.name = 'note';
   noteArea.rows = 2;
   noteArea.placeholder = 'Дополнительная информация';
+  noteArea.value = presets.note || '';
   noteGroup.appendChild(noteArea);
   form.appendChild(noteGroup);
 
@@ -285,18 +290,20 @@ export async function openForm(type = 'income', presets = {}) {
   saveBtn.className = 'btn btn-primary';
   saveBtn.textContent = 'Сохранить';
   saveBtn.addEventListener('click', () => {
-    saveEntry(form, selectedCurrency, false);
+    saveEntry(form, selectedCurrency, false, presets);
   });
   btnGroup.appendChild(saveBtn);
 
-  const saveMoreBtn = document.createElement('button');
-  saveMoreBtn.type = 'button';
-  saveMoreBtn.className = 'btn btn-secondary';
-  saveMoreBtn.textContent = 'Сохранить и ещё';
-  saveMoreBtn.addEventListener('click', () => {
-    saveEntry(form, selectedCurrency, true);
-  });
-  btnGroup.appendChild(saveMoreBtn);
+  if (!presets.hideSaveMore) {
+    const saveMoreBtn = document.createElement('button');
+    saveMoreBtn.type = 'button';
+    saveMoreBtn.className = 'btn btn-secondary';
+    saveMoreBtn.textContent = 'Сохранить и ещё';
+    saveMoreBtn.addEventListener('click', () => {
+      saveEntry(form, selectedCurrency, true, presets);
+    });
+    btnGroup.appendChild(saveMoreBtn);
+  }
 
   form.appendChild(btnGroup);
   sheet.appendChild(form);
@@ -325,7 +332,7 @@ export function closeForm() {
 /**
  * Сохранить запись
  */
-async function saveEntry(form, currency, addMore) {
+async function saveEntry(form, currency, addMore, presets = {}) {
   const amountInput = form.querySelector('[name="amount"]');
   const amount = parseFloat(amountInput.value);
 
@@ -368,6 +375,11 @@ async function saveEntry(form, currency, addMore) {
     // Добавляем в очередь синхронизации
     await addToOutbox({ sheet: 'ops', data: record });
 
+    // Дополнительный коллбэк (например, закрытие позиции в «Надо купить»)
+    if (typeof presets.onSave === 'function') {
+      await presets.onSave(record);
+    }
+
     // Запускаем синхронизацию
     scheduleSyncAfterChange();
 
@@ -388,6 +400,9 @@ async function saveEntry(form, currency, addMore) {
           record.updated_at = new Date().toISOString();
           await put('ops', record);
           await addToOutbox({ sheet: 'ops', data: record });
+          if (typeof presets.onUndo === 'function') {
+            await presets.onUndo(record);
+          }
           scheduleSyncAfterChange();
           showToast('Отменено');
           // Обновляем текущую страницу

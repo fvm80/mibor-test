@@ -14,8 +14,9 @@ import {
 } from '../js/calc.js';
 import { runDateTests } from './dates.test.js';
 import { runRenderTests } from './render.test.js';
-import { getOrderLineTypes, getOrderLineTypeName, getSuppliers } from '../js/db.js';
+import { getOrderLineTypes, getOrderLineTypeName, getSuppliers, getNeedCategories } from '../js/db.js';
 import { buildPurchaseListData, formatPurchaseWhatsAppText } from '../js/ui/orders.js';
+import { isNeedClosed, groupWorkshopNeeds, formatNeedsWhatsAppText } from '../js/ui/needs.js';
 
 // === Мини-фреймворк тестирования ===
 
@@ -495,6 +496,44 @@ describe('Настройки позиций плана, магазины и сп
     assert.equal(petli.totalRemainQty, 0);
     assert.equal(petli.totalRemainAmt, 0);
     assert.isTrue(petli.checked);
+  });
+});
+
+describe('Страница «Надо купить» (мастерская)', () => {
+  it('getNeedCategories возвращает стандартные и пользовательские категории', () => {
+    const def = getNeedCategories([]);
+    assert.isTrue(def.includes('Инструмент'));
+    assert.isTrue(def.includes('Еда'));
+
+    const custom = getNeedCategories([
+      { key: 'need_categories', value: JSON.stringify(['Инструмент', 'Станки', 'Чай и кофе']) }
+    ]);
+    assert.equal(custom.length, 3);
+    assert.equal(custom[1], 'Станки');
+  });
+
+  it('groupWorkshopNeeds разделяет активные и купленные позиции и группирует по категориям', () => {
+    const needs = [
+      { id: 'n1', name: 'Фреза 8мм', category: 'Инструмент', qty: '1 шт', status: 'pending', created_at: '2026-12-05T10:00:00Z', deleted: false },
+      { id: 'n2', name: 'Чай чёрный', category: 'Еда', qty: '2 уп', status: 'pending', created_at: '2026-12-05T11:00:00Z', deleted: false },
+      { id: 'n3', name: 'Изолента', category: 'Электрика', status: 'bought_expense', closed_at: '2026-12-05T12:00:00Z', deleted: false },
+      { id: 'n4', name: 'Губки', category: 'Хозтовары', status: 'bought_no_expense', closed_at: '2026-12-05T13:00:00Z', deleted: false },
+      { id: 'n5', name: 'Удалено', category: 'Прочее', status: 'pending', deleted: true }
+    ];
+
+    const pendingRes = groupWorkshopNeeds(needs, [], { statusFilter: 'pending', categoryFilter: 'all' });
+    assert.equal(pendingRes.pendingCount, 2);
+    assert.equal(pendingRes.boughtCount, 2);
+    assert.equal(pendingRes.orderedCategories.length, 2);
+    assert.equal(pendingRes.grouped['Инструмент'][0].name, 'Фреза 8мм');
+
+    const boughtRes = groupWorkshopNeeds(needs, [], { statusFilter: 'bought', categoryFilter: 'all' });
+    assert.equal(boughtRes.filteredItems.length, 2);
+    assert.isTrue(isNeedClosed(boughtRes.filteredItems[0]));
+
+    const text = formatNeedsWhatsAppText(pendingRes.orderedCategories, pendingRes.grouped);
+    assert.isTrue(text.includes('Фреза 8мм'));
+    assert.isTrue(text.includes('Чай чёрный'));
   });
 });
 
