@@ -92,7 +92,14 @@ function _sectionConnection(scriptUrl, token) {
     await setMeta('scriptUrl', section.querySelector('[name="settingsUrl"]').value.trim());
     await setMeta('token', section.querySelector('[name="settingsToken"]').value.trim());
     btn.disabled = true; btn.textContent = 'Проверка...';
-    try { await ping(); showToast('✓ Связь установлена'); }
+    try {
+      const res = await ping();
+      if (res && res.apiVersion >= 2) {
+        showToast('✓ Связь установлена (скрипт актуален)');
+      } else {
+        showToast('⚠ Связь есть, но скрипт в Google устарел! Обновите Code.gs и опубликуйте новую версию', { duration: 6000 });
+      }
+    }
     catch (e) { showToast('✗ ' + e.message); }
     finally { btn.disabled = false; btn.textContent = 'Проверить связь'; }
   }));

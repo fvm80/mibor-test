@@ -62,6 +62,7 @@ export async function sync() {
 
     const outbox = await getOutbox();
     const since = await getMeta('since');
+    const needsBackfilled = await getMeta('needs_backfilled');
 
     syncStatus = 'pending';
     dispatchSyncEvent('sync-status', { status: 'pending' });
@@ -79,8 +80,9 @@ export async function sync() {
     }
     const changes = Object.entries(grouped).map(([sheet, data]) => ({ sheet, data }));
 
+    // При первом запуске после обновления до листа needs запрашиваем полную синхронизацию (since = null)
     const result = await callApi('sync', {
-      since: since || null,
+      since: needsBackfilled ? (since || null) : null,
       changes
     });
 
@@ -109,7 +111,10 @@ export async function sync() {
       }
     }
 
-    // Обновляем метку времени
+    // Обновляем метку времени (и отмечаем, если сервер уже поддерживает лист needs)
+    if (Object.prototype.hasOwnProperty.call(serverData, 'needs')) {
+      await setMeta('needs_backfilled', true);
+    }
     if (result.serverTime) {
       await setMeta('since', result.serverTime);
     }
