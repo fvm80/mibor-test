@@ -2,7 +2,7 @@
 // Подключение, валюты, категории, позиции плана, магазины и партнёры, о приложении
 
 import { getMeta, setMeta, put, getActiveData, addToOutbox, getOrderLineTypes, getSuppliers, DEFAULT_ORDER_LINE_TYPES, DEFAULT_NEED_CATEGORIES } from '../db.js';
-import { ping, init, sync, scheduleSyncAfterChange } from '../sync.js';
+import { ping, init, sync, scheduleSyncAfterChange, pushAllLocalData } from '../sync.js';
 import { showToast } from './toast.js';
 import { formatDateTime } from '../dates.js';
 import { getCurrentHash, isCurrentRender, nextRenderSeq } from '../router.js';
@@ -110,6 +110,22 @@ function _sectionConnection(scriptUrl, token) {
   }));
 
   section.appendChild(btns);
+
+  const uploadBtn = _btn('↑ Выгрузить все локальные данные в таблицу', 'btn-secondary w-full mt-8', async (btn) => {
+    btn.disabled = true;
+    btn.textContent = 'Выгрузка...';
+    try {
+      await pushAllLocalData();
+      showToast('✓ Все локальные данные выгружены в таблицу');
+    } catch (e) {
+      showToast('✗ ' + e.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '↑ Выгрузить все локальные данные в таблицу';
+    }
+  });
+  section.appendChild(uploadBtn);
+
   return section;
 }
 

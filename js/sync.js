@@ -1,7 +1,7 @@
 // sync.js — синхронизация с Google Apps Script
 // Все сетевые вызовы в try/catch, данные не теряются
 
-import { getMeta, getOutbox, clearOutbox, putAll, setMeta, getAll } from './db.js';
+import { getMeta, getOutbox, clearOutbox, putAll, setMeta, getAll, del, addToOutbox } from './db.js';
 
 let syncStatus = 'synced'; // 'synced' | 'pending' | 'error' | 'offline'
 let syncTimer = null;
@@ -84,8 +84,20 @@ export async function sync() {
       changes
     });
 
-    // Очищаем очередь отправленных
-    await clearOutbox();
+    // Очищаем только те записи outbox, чьи листы подтверждены сервером (защита от старого Code.gs)
+    const serverData = result.data || {};
+    const remainingEntries = outbox.filter(entry =>
+      entry && entry.sheet && !Object.prototype.hasOwnProperty.call(serverData, entry.sheet)
+    );
+    if (remainingEntries.length === 0) {
+      await clearOutbox();
+    } else {
+      for (const entry of outbox) {
+        if (entry && entry.sheet && Object.prototype.hasOwnProperty.call(serverData, entry.sheet)) {
+          await del('outbox', entry.id);
+        }
+      }
+    }
 
     // Сохраняем полученные данные
     if (result.data) {
@@ -113,6 +125,22 @@ export async function sync() {
     dispatchSyncEvent('sync-status', { status: syncStatus });
     throw err;
   }
+}
+
+/**
+ * Принудительно выгрузить все локальные данные на сервер
+ * (полезно после обновления скрипта/таблицы)
+ */
+export async function pushAllLocalData() {
+  const stores = ['ops', 'orders', 'order_lines', 'debts', 'needs', 'rates', 'settings'];
+  for (const store of stores) {
+    const records = await getAll(store);
+    if (records && records.length > 0) {
+      await addToOutbox({ sheet: store, data: records });
+    }
+  }
+  await setMeta('since', null);
+  return sync();
 }
 
 /**
